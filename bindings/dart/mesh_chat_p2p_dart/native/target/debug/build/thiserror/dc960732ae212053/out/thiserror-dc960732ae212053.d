@@ -1,0 +1,12 @@
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/thiserror/dc960732ae212053/out/thiserror-dc960732ae212053.d: /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/thiserror/eff99bec17871338/out/private.rs
+
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/thiserror/dc960732ae212053/out/libthiserror-dc960732ae212053.rmeta: /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/thiserror/eff99bec17871338/out/private.rs
+
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs:
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/thiserror/eff99bec17871338/out/private.rs:
+
+# env-dep:OUT_DIR=/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/thiserror/eff99bec17871338/out

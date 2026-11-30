@@ -1,0 +1,71 @@
+name: Dart Bindings CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'bindings/dart/mesh_chat_p2p_dart/**'
+      - '.github/workflows/dart.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'bindings/dart/mesh_chat_p2p_dart/**'
+      - '.github/workflows/dart.yml'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Dart Native Assets (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    defaults:
+      run:
+        working-directory: bindings/dart/mesh_chat_p2p_dart
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bindings/dart/mesh_chat_p2p_dart/native
+
+      - name: Check Rust formatting
+        working-directory: bindings/dart/mesh_chat_p2p_dart/native
+        run: cargo fmt --check
+
+      - name: Clippy native bridge
+        working-directory: bindings/dart/mesh_chat_p2p_dart/native
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run native unit tests
+        working-directory: bindings/dart/mesh_chat_p2p_dart/native
+        run: cargo test
+
+      - name: Get Dart dependencies
+        run: dart pub get
+
+      - name: Check Dart formatting
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Analyze Dart code
+        run: dart analyze --fatal-infos
+
+      - name: Run Dart tests
+        run: dart test

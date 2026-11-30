@@ -1,0 +1,9 @@
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/find-msvc-tools/07e276f8db823842/out/find_msvc_tools-07e276f8db823842.d: /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/lib.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/find_tools.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/tool.rs
+
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/find-msvc-tools/07e276f8db823842/out/libfind_msvc_tools-07e276f8db823842.rlib: /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/lib.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/find_tools.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/tool.rs
+
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/find-msvc-tools/07e276f8db823842/out/libfind_msvc_tools-07e276f8db823842.rmeta: /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/lib.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/find_tools.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/tool.rs
+
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/lib.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/find_tools.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.16/src/tool.rs:

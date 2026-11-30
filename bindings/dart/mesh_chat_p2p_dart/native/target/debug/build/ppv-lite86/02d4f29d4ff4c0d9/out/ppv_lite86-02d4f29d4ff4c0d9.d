@@ -1,0 +1,10 @@
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/ppv-lite86/02d4f29d4ff4c0d9/out/ppv_lite86-02d4f29d4ff4c0d9.d: /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/lib.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/soft.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/types.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/generic.rs
+
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/ppv-lite86/02d4f29d4ff4c0d9/out/libppv_lite86-02d4f29d4ff4c0d9.rlib: /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/lib.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/soft.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/types.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/generic.rs
+
+/Users/afstanton/code/afstanton/mesh/code/mesh-chat-p2p/bindings/dart/mesh_chat_p2p_dart/native/target/debug/build/ppv-lite86/02d4f29d4ff4c0d9/out/libppv_lite86-02d4f29d4ff4c0d9.rmeta: /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/lib.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/soft.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/types.rs /Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/generic.rs
+
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/lib.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/soft.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/types.rs:
+/Users/afstanton/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.21/src/generic.rs:
