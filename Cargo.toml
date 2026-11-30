@@ -7,6 +7,7 @@ license = "MIT"
 description = "Serverless peer-to-peer transport abstraction (Stage 1 LAN/mDNS and BLE framing) for encrypted chat."
 repository = "https://github.com/afstanton/mesh-chat-p2p"
 readme = "README.md"
+exclude = ["bindings/", ".github/"]
 keywords = ["p2p", "mdns", "messaging", "offline-first"]
 categories = ["network-programming", "asynchronous"]
 
