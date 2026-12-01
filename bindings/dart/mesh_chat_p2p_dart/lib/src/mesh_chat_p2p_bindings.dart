@@ -133,6 +133,441 @@ external int mesh_chat_p2p_validate_ble_frame(
   int frameLen,
 );
 
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+  )
+>()
+external int mesh_chat_p2p_lan_set_group_commit_peers(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  ffi.Pointer<ffi.Uint8> peerPksPtr,
+  int peerCount,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+  )
+>()
+external int mesh_chat_p2p_lan_cache_commit(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  int epoch,
+  ffi.Pointer<ffi.Uint8> commitPtr,
+  int commitLen,
+  int now,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+  )
+>()
+external int mesh_chat_p2p_lan_fetch_commits_async(
+  ffi.Pointer<ffi.Void> handle,
+  int reqId,
+  ffi.Pointer<ffi.Uint8> peerPtr,
+  int peerLen,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  int fromEpoch,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint8,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint8,
+    ffi.Size,
+    ffi.Size,
+    ffi.Pointer<ffi.Pointer<ffi.Void>>,
+  )
+>()
+external int mesh_chat_p2p_iroh_create(
+  ffi.Pointer<ffi.Uint8> seedPtr,
+  int seedLen,
+  ffi.Pointer<ffi.Uint8> secretKeyPtr,
+  int secretKeyLen,
+  int relayMode,
+  ffi.Pointer<ffi.Uint8> customRelaysJsonPtr,
+  int customRelaysJsonLen,
+  int enableDiscovery,
+  int maxCreditFrames,
+  int maxCreditBytes,
+  ffi.Pointer<ffi.Pointer<ffi.Void>> outHandle,
+);
+
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint8>)>()
+external int mesh_chat_p2p_iroh_peer_id(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> outPk32,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int mesh_chat_p2p_iroh_endpoint_id_hex(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> outBuf,
+  ffi.Pointer<ffi.Size> outLen,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int mesh_chat_p2p_iroh_endpoint_addr_json(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> outBuf,
+  ffi.Pointer<ffi.Size> outLen,
+);
+
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int64, ffi.Uint64)>()
+external int mesh_chat_p2p_iroh_register_port(
+  ffi.Pointer<ffi.Void> handle,
+  int dartPort,
+  int generation,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Uint64,
+    ffi.Size,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+  )
+>()
+external int mesh_chat_p2p_iroh_grant_credits(
+  ffi.Pointer<ffi.Void> handle,
+  int generation,
+  int frames,
+  int bytes,
+  ffi.Pointer<ffi.Uint8> outApplied,
+);
+
+@ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Uint64)>()
+external int mesh_chat_p2p_iroh_start_async(
+  ffi.Pointer<ffi.Void> handle,
+  int reqId,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+  )
+>()
+external int mesh_chat_p2p_iroh_connect_async(
+  ffi.Pointer<ffi.Void> handle,
+  int reqId,
+  ffi.Pointer<ffi.Uint8> addrJsonPtr,
+  int addrJsonLen,
+  ffi.Pointer<ffi.Uint8> expectedPeerIdPtr,
+  int expectedPeerIdLen,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+  )
+>()
+external int mesh_chat_p2p_iroh_send_frame_async(
+  ffi.Pointer<ffi.Void> handle,
+  int reqId,
+  ffi.Pointer<ffi.Uint8> peerPtr,
+  int peerLen,
+  ffi.Pointer<ffi.Uint8> framePtr,
+  int frameLen,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+  )
+>()
+external int mesh_chat_p2p_iroh_set_group_commit_peers(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  ffi.Pointer<ffi.Uint8> peerPksPtr,
+  int peerCount,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+  )
+>()
+external int mesh_chat_p2p_iroh_cache_commit(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  int epoch,
+  ffi.Pointer<ffi.Uint8> commitPtr,
+  int commitLen,
+  int now,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+  )
+>()
+external int mesh_chat_p2p_iroh_fetch_commits_async(
+  ffi.Pointer<ffi.Void> handle,
+  int reqId,
+  ffi.Pointer<ffi.Uint8> peerPtr,
+  int peerLen,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  int fromEpoch,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>)>()
+external void mesh_chat_p2p_iroh_free(ffi.Pointer<ffi.Void> handle);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Size,
+    ffi.Size,
+    ffi.Uint64,
+    ffi.Size,
+    ffi.Pointer<ffi.Pointer<ffi.Void>>,
+  )
+>()
+external int mesh_chat_p2p_carrier_create(
+  int maxTotalBytes,
+  int maxPerPeerBytes,
+  int ttlSecs,
+  int maxCommitsPerGroup,
+  ffi.Pointer<ffi.Pointer<ffi.Void>> outHandle,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+  )
+>()
+external int mesh_chat_p2p_carrier_enqueue(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  ffi.Pointer<ffi.Uint8> targetPeerPtr,
+  int targetPeerLen,
+  ffi.Pointer<ffi.Uint8> deliveryIdPtr,
+  int deliveryIdLen,
+  ffi.Pointer<ffi.Uint8> framePtr,
+  int frameLen,
+  int now,
+  ffi.Pointer<ffi.Uint8> outInserted,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int mesh_chat_p2p_carrier_peek_for_peer(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> targetPeerPtr,
+  int targetPeerLen,
+  int now,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> outJsonBuf,
+  ffi.Pointer<ffi.Size> outJsonLen,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+  )
+>()
+external int mesh_chat_p2p_carrier_confirm_delivered(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> targetPeerPtr,
+  int targetPeerLen,
+  ffi.Pointer<ffi.Uint8> deliveryIdPtr,
+  int deliveryIdLen,
+  ffi.Pointer<ffi.Uint8> outRemoved,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int mesh_chat_p2p_carrier_purge_peer_in_group(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  ffi.Pointer<ffi.Uint8> peerPtr,
+  int peerLen,
+  ffi.Pointer<ffi.Size> outRemoved,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int mesh_chat_p2p_carrier_purge_group(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  ffi.Pointer<ffi.Size> outRemoved,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Uint64, ffi.Pointer<ffi.Size>)
+>()
+external int mesh_chat_p2p_carrier_prune_expired(
+  ffi.Pointer<ffi.Void> handle,
+  int now,
+  ffi.Pointer<ffi.Size> outRemoved,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+  )
+>()
+external int mesh_chat_p2p_carrier_cache_commit(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  int epoch,
+  ffi.Pointer<ffi.Uint8> commitPtr,
+  int commitLen,
+  int now,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Uint64,
+    ffi.Uint64,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int mesh_chat_p2p_carrier_commits_from_epoch(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Uint8> groupIdPtr,
+  int groupIdLen,
+  int fromEpoch,
+  int now,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> outBuf,
+  ffi.Pointer<ffi.Size> outLen,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Void>,
+    ffi.Pointer<ffi.Size>,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int mesh_chat_p2p_carrier_stats(
+  ffi.Pointer<ffi.Void> handle,
+  ffi.Pointer<ffi.Size> outTotalBytes,
+  ffi.Pointer<ffi.Size> outPendingFrames,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>)>()
+external void mesh_chat_p2p_carrier_free(ffi.Pointer<ffi.Void> handle);
+
 abstract final class P2pBindings {
   static const int ok = 0;
   static const int errInternal = 1;
@@ -152,6 +587,18 @@ abstract final class P2pBindings {
     ffi.Native.addressOf<
       ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>
     >(mesh_chat_p2p_lan_free),
+  );
+
+  static final ffi.NativeFinalizer irohFreePtr = ffi.NativeFinalizer(
+    ffi.Native.addressOf<
+      ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>
+    >(mesh_chat_p2p_iroh_free),
+  );
+
+  static final ffi.NativeFinalizer carrierFreePtr = ffi.NativeFinalizer(
+    ffi.Native.addressOf<
+      ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>
+    >(mesh_chat_p2p_carrier_free),
   );
 
   static void ensureDartApiInitialized() {
@@ -203,6 +650,28 @@ abstract final class P2pBindings {
     if (bytes.isEmpty) return ffi.nullptr;
     final ptr = arena<ffi.Uint8>(bytes.length);
     ptr.asTypedList(bytes.length).setAll(0, bytes);
+    return ptr;
+  }
+
+  static ffi.Pointer<ffi.Uint8> copyPeerList32ToArena(
+    Arena arena,
+    List<Uint8List> peerIds,
+  ) {
+    if (peerIds.length > 256) {
+      throw const TooLargeP2pException('peerIds exceeds 256 peers');
+    }
+    if (peerIds.isEmpty) return ffi.nullptr;
+    final ptr = arena<ffi.Uint8>(peerIds.length * 32);
+    final view = ptr.asTypedList(peerIds.length * 32);
+    for (var i = 0; i < peerIds.length; i++) {
+      final pk = peerIds[i];
+      if (pk.length != 32) {
+        throw const InvalidArgumentsP2pException(
+          'every peerId must be exactly 32 bytes',
+        );
+      }
+      view.setRange(i * 32, (i + 1) * 32, pk);
+    }
     return ptr;
   }
 

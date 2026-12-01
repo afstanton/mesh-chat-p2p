@@ -42,6 +42,7 @@ class LanP2pTransport implements ffi.Finalizable {
   ffi.Pointer<ffi.Void> _handle;
   bool _disposed = false;
   ReceivePort? _receivePort;
+  final Set<ReceivePort> _drainingPorts = {};
   final StreamController<P2pEvent> _eventsController =
       StreamController<P2pEvent>.broadcast();
   final Map<int, Completer<Uint8List>> _pendingRpcs = {};
@@ -175,6 +176,12 @@ class LanP2pTransport implements ffi.Finalizable {
     final payloadLen = bd.getUint32(13, Endian.little);
     if (raw.length != 17 + payloadLen) return;
     final completer = _pendingRpcs.remove(reqId);
+    if (_pendingRpcs.isEmpty && _drainingPorts.isNotEmpty) {
+      for (final p in _drainingPorts) {
+        p.close();
+      }
+      _drainingPorts.clear();
+    }
     if (completer == null || completer.isCompleted) return;
     final payload = Uint8List.fromList(
       Uint8List.sublistView(raw, 17, 17 + payloadLen),
@@ -209,7 +216,14 @@ class LanP2pTransport implements ffi.Finalizable {
       candidate.close();
       rethrow;
     }
-    _receivePort?.close();
+    final oldPort = _receivePort;
+    if (oldPort != null) {
+      if (_pendingRpcs.isEmpty) {
+        oldPort.close();
+      } else {
+        _drainingPorts.add(oldPort);
+      }
+    }
     _receivePort = candidate;
     _generation = generation;
   }
@@ -337,6 +351,129 @@ class LanP2pTransport implements ffi.Finalizable {
     return completer.future.then((_) {});
   }
 
+  /// Configure the authorized [peerIds] allowed to fetch cached commits for
+  /// [groupId] from this transport's built-in commit responder.
+  ///
+  /// By default, no peers are authorized (fail-closed) until added here.
+  void setGroupCommitPeers({
+    required Uint8List groupId,
+    required List<Uint8List> peerIds,
+  }) {
+    final handle = _activeHandle;
+    if (groupId.isEmpty || groupId.length > 64) {
+      throw const InvalidArgumentsP2pException('groupId length must be 1..=64');
+    }
+    using((Arena arena) {
+      final gidPtr = P2pBindings.copyBytesToArena(arena, groupId);
+      final peersPtr = P2pBindings.copyPeerList32ToArena(arena, peerIds);
+      final res = mesh_chat_p2p_lan_set_group_commit_peers(
+        handle,
+        gidPtr,
+        groupId.length,
+        peersPtr,
+        peerIds.length,
+      );
+      P2pBindings.checkResult(res, 'Failed to set group commit peers');
+    });
+  }
+
+  /// Cache an MLS `Commit` handshake frame on this transport's built-in
+  /// commit-fetch responder for [groupId] at [epoch].
+  ///
+  /// Note: This uses the transport's internal commit cache (separate from any
+  /// standalone [P2pCarrierCache] instance) and requires [setGroupCommitPeers]
+  /// authorization before peers can fetch commits.
+  void cacheCommit({
+    required Uint8List groupId,
+    required int epoch,
+    required Uint8List commitBytes,
+    int? now,
+  }) {
+    final handle = _activeHandle;
+    if (groupId.isEmpty || groupId.length > 64) {
+      throw const InvalidArgumentsP2pException('groupId length must be 1..=64');
+    }
+    if (epoch < 0) {
+      throw const InvalidArgumentsP2pException('epoch cannot be negative');
+    }
+    if (commitBytes.isEmpty || commitBytes.length > maxFrameBytes) {
+      throw const InvalidArgumentsP2pException(
+        'commitBytes length must be 1..=1 MiB',
+      );
+    }
+    final effectiveNow = now ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    using((Arena arena) {
+      final gidPtr = P2pBindings.copyBytesToArena(arena, groupId);
+      final commitPtr = P2pBindings.copyBytesToArena(arena, commitBytes);
+      final res = mesh_chat_p2p_lan_cache_commit(
+        handle,
+        gidPtr,
+        groupId.length,
+        epoch,
+        commitPtr,
+        commitBytes.length,
+        effectiveNow,
+      );
+      P2pBindings.checkResult(res, 'Failed to cache commit');
+    });
+  }
+
+  /// Fetch missed MLS `Commit` frames for [groupId] starting at [fromEpoch]
+  /// from a connected [peerId].
+  Future<List<CommitEntry>> fetchCommits({
+    required Uint8List peerId,
+    required Uint8List groupId,
+    required int fromEpoch,
+  }) {
+    final handle = _activeHandle;
+    if (_receivePort == null) {
+      return Future.error(
+        const ProtocolP2pException(
+          'LanP2pTransport must be started before fetchCommits()',
+        ),
+      );
+    }
+    if (peerId.length != 32) {
+      return Future.error(
+        const InvalidArgumentsP2pException('peerId must be 32 bytes'),
+      );
+    }
+    if (groupId.isEmpty || groupId.length > 64) {
+      return Future.error(
+        const InvalidArgumentsP2pException('groupId length must be 1..=64'),
+      );
+    }
+    if (fromEpoch < 0) {
+      return Future.error(
+        const InvalidArgumentsP2pException('fromEpoch cannot be negative'),
+      );
+    }
+    final reqId = _nextReqId++;
+    final completer = Completer<Uint8List>();
+    _pendingRpcs[reqId] = completer;
+
+    try {
+      using((Arena arena) {
+        final peerPtr = P2pBindings.copyBytesToArena(arena, peerId);
+        final gidPtr = P2pBindings.copyBytesToArena(arena, groupId);
+        final res = mesh_chat_p2p_lan_fetch_commits_async(
+          handle,
+          reqId,
+          peerPtr,
+          32,
+          gidPtr,
+          groupId.length,
+          fromEpoch,
+        );
+        P2pBindings.checkResult(res, 'Failed to enqueue fetchCommits');
+      });
+    } catch (e, st) {
+      _pendingRpcs.remove(reqId);
+      return Future.error(e, st);
+    }
+    return completer.future.then(decodeCommitFetchResponse);
+  }
+
   void _failPendingRpcs(P2pException error) {
     final pending = Map<int, Completer<Uint8List>>.of(_pendingRpcs);
     _pendingRpcs.clear();
@@ -355,6 +492,10 @@ class LanP2pTransport implements ffi.Finalizable {
     P2pBindings.checkResult(res, 'Failed to shut down LanP2pTransport');
     _receivePort?.close();
     _receivePort = null;
+    for (final p in _drainingPorts) {
+      p.close();
+    }
+    _drainingPorts.clear();
   }
 
   /// Release native and Dart resources.
@@ -367,6 +508,10 @@ class LanP2pTransport implements ffi.Finalizable {
     P2pBindings.lanFreePtr.detach(this);
     _receivePort?.close();
     _receivePort = null;
+    for (final p in _drainingPorts) {
+      p.close();
+    }
+    _drainingPorts.clear();
     mesh_chat_p2p_lan_free(_handle);
     _handle = ffi.nullptr;
     unawaited(_eventsController.close());

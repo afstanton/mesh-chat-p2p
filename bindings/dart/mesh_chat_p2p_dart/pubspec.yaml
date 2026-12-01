@@ -1,6 +1,6 @@
 name: mesh_chat_p2p_dart
-description: Pure-Dart Native Assets bindings for mesh-chat-p2p (serverless LAN/mDNS, BLE framing, and credit-bounded P2P transport).
-version: 0.1.0
+description: Pure-Dart Native Assets bindings for mesh-chat-p2p (Stage 1 LAN/mDNS/BLE, Stage 2 iroh internet P2P, carrier caching, and commit catch-up).
+version: 0.2.0
 repository: https://github.com/afstanton/mesh-chat-p2p
 
 environment:

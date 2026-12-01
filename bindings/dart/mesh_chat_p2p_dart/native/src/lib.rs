@@ -1,20 +1,27 @@
 #![allow(clippy::missing_safety_doc)]
 
+mod carrier_ffi;
 mod dart_dl;
+mod iroh_ffi;
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void};
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
 use bytes::Bytes;
-use mesh_chat_p2p::limits::MAX_FRAME_BYTES;
+use mesh_chat_p2p::limits::{CARRIER_MAX_GROUP_ID_BYTES, CARRIER_MAX_GROUPS, MAX_FRAME_BYTES};
+use mesh_chat_p2p::wire::encode_commit_fetch_resp;
 use mesh_chat_p2p::{
-    CreditGate, Ed25519Authenticator, FrameAuthenticator, LanTransport, MeshTransport,
-    PeerEndpointInfo, PeerEvent, PeerId, TransportError, TransportKind, validate_ble_frame,
+    CarrierCache, CommitFetchRequest, CommitFetchResponder, CommitFetchResponse, CreditGate,
+    Ed25519Authenticator, FrameAuthenticator, LanTransport, MeshTransport, PeerEndpointInfo,
+    PeerEvent, PeerId, TransportError, TransportKind, validate_ble_frame,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinHandle;
@@ -48,11 +55,11 @@ thread_local! {
     static LAST_ERROR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-fn clear_last_error() {
+pub(crate) fn clear_last_error() {
     LAST_ERROR.with(|slot| slot.borrow_mut().clear());
 }
 
-fn set_last_error(msg: impl Into<String>) {
+pub(crate) fn set_last_error(msg: impl Into<String>) {
     let sanitized: Vec<u8> = msg
         .into()
         .into_bytes()
@@ -62,7 +69,7 @@ fn set_last_error(msg: impl Into<String>) {
     LAST_ERROR.with(|slot| *slot.borrow_mut() = sanitized);
 }
 
-fn extract_panic_message(payload: Box<dyn Any + Send>) -> String {
+pub(crate) fn extract_panic_message(payload: Box<dyn Any + Send>) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
     } else if let Some(s) = payload.downcast_ref::<String>() {
@@ -72,7 +79,7 @@ fn extract_panic_message(payload: Box<dyn Any + Send>) -> String {
     }
 }
 
-fn map_transport_error(err: &TransportError) -> i32 {
+pub(crate) fn map_transport_error(err: &TransportError) -> i32 {
     match err {
         TransportError::InvalidArgument(_) => MESH_P2P_ERR_INVALID_ARG,
         TransportError::TooLarge { .. } => MESH_P2P_ERR_TOO_LARGE,
@@ -87,10 +94,95 @@ fn map_transport_error(err: &TransportError) -> i32 {
     }
 }
 
+pub(crate) const MAX_GROUP_COMMIT_PEERS: usize = 256;
+
+pub(crate) struct CarrierCommitResponder {
+    pub(crate) cache: Arc<Mutex<CarrierCache>>,
+    pub(crate) allowed_peers_by_group: Arc<Mutex<HashMap<Vec<u8>, HashSet<PeerId>>>>,
+}
+
+#[async_trait]
+impl CommitFetchResponder for CarrierCommitResponder {
+    async fn serve_commits(
+        &self,
+        from: PeerId,
+        req: CommitFetchRequest,
+    ) -> Result<CommitFetchResponse, TransportError> {
+        {
+            let allowed = self.allowed_peers_by_group.lock().map_err(|_| {
+                TransportError::Protocol("commit peer allowlist mutex poisoned".to_string())
+            })?;
+            let is_member = allowed
+                .get(&req.group_id)
+                .is_some_and(|set| set.contains(&from));
+            if !is_member {
+                return Err(TransportError::AuthFailed(
+                    "peer not authorized for group commits".to_string(),
+                ));
+            }
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let guard = self
+            .cache
+            .lock()
+            .map_err(|_| TransportError::Protocol("carrier cache mutex poisoned".to_string()))?;
+        let commits = guard.commits_from_epoch(&req.group_id, req.from_epoch, now);
+        Ok(CommitFetchResponse { commits })
+    }
+}
+
+pub(crate) fn update_group_commit_peers(
+    map: &Mutex<HashMap<Vec<u8>, HashSet<PeerId>>>,
+    group_id: Vec<u8>,
+    peers: Vec<PeerId>,
+) -> Result<(), i32> {
+    let mut guard = map.lock().map_err(|_| {
+        set_last_error("commit peer allowlist mutex poisoned");
+        MESH_P2P_ERR_INTERNAL
+    })?;
+    if peers.is_empty() {
+        guard.remove(&group_id);
+        return Ok(());
+    }
+    if !guard.contains_key(&group_id) && guard.len() >= CARRIER_MAX_GROUPS {
+        set_last_error(format!(
+            "group commit allowlist limit reached ({CARRIER_MAX_GROUPS})"
+        ));
+        return Err(MESH_P2P_ERR_TOO_LARGE);
+    }
+    guard.insert(group_id, peers.into_iter().collect());
+    Ok(())
+}
+
+pub(crate) unsafe fn read_peer_list_32(ptr: *const u8, count: usize) -> Result<Vec<PeerId>, i32> {
+    if count > MAX_GROUP_COMMIT_PEERS {
+        set_last_error(format!(
+            "peer count {count} exceeds ceiling {MAX_GROUP_COMMIT_PEERS}"
+        ));
+        return Err(MESH_P2P_ERR_TOO_LARGE);
+    }
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let total = count * 32;
+    // SAFETY: Caller guarantees `ptr` is valid for `total` bytes.
+    let bytes = unsafe { read_bytes(ptr, total, MAX_GROUP_COMMIT_PEERS * 32) }?;
+    let mut out = Vec::with_capacity(count);
+    for &chunk in bytes.as_chunks::<32>().0 {
+        out.push(PeerId(chunk));
+    }
+    Ok(out)
+}
+
 struct LanHandleInner {
     runtime: Runtime,
     transport: Arc<LanTransport>,
     credits: Arc<CreditGate>,
+    carrier: Arc<Mutex<CarrierCache>>,
+    commit_peers: Arc<Mutex<HashMap<Vec<u8>, HashSet<PeerId>>>>,
     peer_id: PeerId,
     dart_port: Arc<AtomicI64>,
     forwarder: Option<JoinHandle<()>>,
@@ -101,7 +193,7 @@ pub struct LanTransportHandle {
     poisoned: bool,
 }
 
-fn ffi_guard(op_name: &str, f: impl FnOnce() -> i32) -> i32 {
+pub(crate) fn ffi_guard(op_name: &str, f: impl FnOnce() -> i32) -> i32 {
     clear_last_error();
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(code) => code,
@@ -156,7 +248,11 @@ fn with_lan_mut<T>(
     f(inner)
 }
 
-unsafe fn read_bytes<'a>(ptr: *const u8, len: usize, max: usize) -> Result<&'a [u8], i32> {
+pub(crate) unsafe fn read_bytes<'a>(
+    ptr: *const u8,
+    len: usize,
+    max: usize,
+) -> Result<&'a [u8], i32> {
     if len > max {
         set_last_error(format!("input length {len} exceeds maximum {max}"));
         return Err(MESH_P2P_ERR_TOO_LARGE);
@@ -172,7 +268,11 @@ unsafe fn read_bytes<'a>(ptr: *const u8, len: usize, max: usize) -> Result<&'a [
     Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
-unsafe fn read_fixed_32(ptr: *const u8, len: usize, label: &str) -> Result<[u8; 32], i32> {
+pub(crate) unsafe fn read_fixed_32(
+    ptr: *const u8,
+    len: usize,
+    label: &str,
+) -> Result<[u8; 32], i32> {
     if len != 32 {
         set_last_error(format!("{label} must be 32 bytes, got {len}"));
         return Err(MESH_P2P_ERR_INVALID_ARG);
@@ -188,7 +288,7 @@ unsafe fn read_fixed_32(ptr: *const u8, len: usize, label: &str) -> Result<[u8; 
     Ok(out)
 }
 
-unsafe fn write_owned_bytes(
+pub(crate) unsafe fn write_owned_bytes(
     bytes: Vec<u8>,
     out_buf: *mut *mut u8,
     out_len: *mut usize,
@@ -213,12 +313,13 @@ fn kind_tag(kind: TransportKind) -> u8 {
         TransportKind::InMemory => 0,
         TransportKind::Lan => 1,
         TransportKind::Ble => 2,
+        TransportKind::Iroh => 3,
     }
 }
 
-type EncodedEvent = (Vec<u8>, Option<(u64, usize)>);
+pub(crate) type EncodedEvent = (Vec<u8>, Option<(u64, usize)>);
 
-fn encode_event(event: PeerEvent) -> Result<EncodedEvent, (u64, usize)> {
+pub(crate) fn encode_event(event: PeerEvent) -> Result<EncodedEvent, (u64, usize)> {
     match event {
         PeerEvent::Discovered {
             peer_id,
@@ -282,7 +383,7 @@ fn encode_event(event: PeerEvent) -> Result<EncodedEvent, (u64, usize)> {
     }
 }
 
-fn post_rpc_result(port_ref: &AtomicI64, req_id: u64, code: i32, payload: &[u8]) {
+pub(crate) fn post_rpc_result(port_ref: &AtomicI64, req_id: u64, code: i32, payload: &[u8]) {
     let port = port_ref.load(Ordering::Acquire);
     if port <= 0 {
         return;
@@ -296,7 +397,7 @@ fn post_rpc_result(port_ref: &AtomicI64, req_id: u64, code: i32, payload: &[u8])
     let _ = dart_dl::post_bytes_to_port(port, &out);
 }
 
-fn validate_credit_bounds(frames: usize, bytes: usize) -> Result<(usize, usize), i32> {
+pub(crate) fn validate_credit_bounds(frames: usize, bytes: usize) -> Result<(usize, usize), i32> {
     if frames == 0 || frames > MAX_CREDIT_FRAMES_LIMIT {
         set_last_error(format!(
             "max_credit_frames must be 1..={MAX_CREDIT_FRAMES_LIMIT}, got {frames}"
@@ -424,10 +525,17 @@ pub unsafe extern "C" fn mesh_chat_p2p_lan_create(
         seed.zeroize();
         let peer_id = auth.peer_id();
         let credits = Arc::new(CreditGate::new(frames_cap, bytes_cap));
-        let transport = Arc::new(LanTransport::new(
+        let carrier = Arc::new(Mutex::new(CarrierCache::default()));
+        let commit_peers = Arc::new(Mutex::new(HashMap::new()));
+        let commit_responder = Arc::new(CarrierCommitResponder {
+            cache: Arc::clone(&carrier),
+            allowed_peers_by_group: Arc::clone(&commit_peers),
+        });
+        let transport = Arc::new(LanTransport::new_with_responders(
             auth,
             Arc::clone(&credits),
             None,
+            Some(commit_responder),
             bind_addr,
         ));
         let dart_port = Arc::new(AtomicI64::new(0));
@@ -472,6 +580,8 @@ pub unsafe extern "C" fn mesh_chat_p2p_lan_create(
                 runtime,
                 transport,
                 credits,
+                carrier,
+                commit_peers,
                 peer_id,
                 dart_port,
                 forwarder: Some(forwarder),
@@ -746,6 +856,144 @@ pub unsafe extern "C" fn mesh_chat_p2p_lan_free(handle: *mut LanTransportHandle)
             }
         }));
     }
+}
+
+/// Configure the authorized peer IDs allowed to fetch cached commits for `group_id` over LAN.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mesh_chat_p2p_lan_set_group_commit_peers(
+    handle: *mut LanTransportHandle,
+    group_id_ptr: *const u8,
+    group_id_len: usize,
+    peer_pks_ptr: *const u8,
+    peer_count: usize,
+) -> i32 {
+    ffi_guard_lan("mesh_chat_p2p_lan_set_group_commit_peers", handle, || {
+        // SAFETY: Validate group_id and peer list.
+        let group_id =
+            match unsafe { read_bytes(group_id_ptr, group_id_len, CARRIER_MAX_GROUP_ID_BYTES) } {
+                Ok(b) if !b.is_empty() => b.to_vec(),
+                Ok(_) => {
+                    set_last_error("group_id cannot be empty");
+                    return MESH_P2P_ERR_INVALID_ARG;
+                }
+                Err(code) => return code,
+            };
+        let peers = match unsafe { read_peer_list_32(peer_pks_ptr, peer_count) } {
+            Ok(p) => p,
+            Err(code) => return code,
+        };
+        match with_lan_mut(handle, |inner| {
+            update_group_commit_peers(&inner.commit_peers, group_id, peers)
+        }) {
+            Ok(()) => MESH_P2P_OK,
+            Err(code) => code,
+        }
+    })
+}
+
+/// Cache an MLS `Commit` handshake frame on the LAN transport's built-in commit responder.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mesh_chat_p2p_lan_cache_commit(
+    handle: *mut LanTransportHandle,
+    group_id_ptr: *const u8,
+    group_id_len: usize,
+    epoch: u64,
+    commit_ptr: *const u8,
+    commit_len: usize,
+    now: u64,
+) -> i32 {
+    ffi_guard_lan("mesh_chat_p2p_lan_cache_commit", handle, || {
+        // SAFETY: Validate group_id and commit lengths.
+        let group_id =
+            match unsafe { read_bytes(group_id_ptr, group_id_len, CARRIER_MAX_GROUP_ID_BYTES) } {
+                Ok(b) if !b.is_empty() => b.to_vec(),
+                Ok(_) => {
+                    set_last_error("group_id cannot be empty");
+                    return MESH_P2P_ERR_INVALID_ARG;
+                }
+                Err(code) => return code,
+            };
+        let commit_bytes = match unsafe { read_bytes(commit_ptr, commit_len, MAX_FRAME_BYTES) } {
+            Ok(b) if !b.is_empty() => Bytes::copy_from_slice(b),
+            Ok(_) => {
+                set_last_error("commit_bytes cannot be empty");
+                return MESH_P2P_ERR_INVALID_ARG;
+            }
+            Err(code) => return code,
+        };
+        match with_lan_mut(handle, |inner| {
+            let mut guard = inner.carrier.lock().map_err(|_| {
+                set_last_error("carrier cache mutex poisoned");
+                MESH_P2P_ERR_INTERNAL
+            })?;
+            guard
+                .cache_commit(group_id, epoch, commit_bytes, now)
+                .map_err(|e| {
+                    set_last_error(e.to_string());
+                    map_transport_error(&e)
+                })
+        }) {
+            Ok(()) => MESH_P2P_OK,
+            Err(code) => code,
+        }
+    })
+}
+
+/// Asynchronously fetch missed MLS `Commit` frames from `peer` over LAN,
+/// posting `EVT_RPC_RESULT` with the encoded `CommitFetchResponse` payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mesh_chat_p2p_lan_fetch_commits_async(
+    handle: *mut LanTransportHandle,
+    req_id: u64,
+    peer_ptr: *const u8,
+    peer_len: usize,
+    group_id_ptr: *const u8,
+    group_id_len: usize,
+    from_epoch: u64,
+) -> i32 {
+    ffi_guard_lan("mesh_chat_p2p_lan_fetch_commits_async", handle, || {
+        // SAFETY: Validate 32-byte peer ID and group_id.
+        let peer_pk = match unsafe { read_fixed_32(peer_ptr, peer_len, "peer_id") } {
+            Ok(pk) => PeerId(pk),
+            Err(code) => return code,
+        };
+        let group_id =
+            match unsafe { read_bytes(group_id_ptr, group_id_len, CARRIER_MAX_GROUP_ID_BYTES) } {
+                Ok(b) if !b.is_empty() => b.to_vec(),
+                Ok(_) => {
+                    set_last_error("group_id cannot be empty");
+                    return MESH_P2P_ERR_INVALID_ARG;
+                }
+                Err(code) => return code,
+            };
+        let req = CommitFetchRequest {
+            group_id,
+            from_epoch,
+        };
+        match with_lan_mut(handle, |inner| {
+            let transport = Arc::clone(&inner.transport);
+            let port_ref = Arc::clone(&inner.dart_port);
+            inner.runtime.spawn(async move {
+                match transport.fetch_commits(&peer_pk, req).await {
+                    Ok(resp) => match encode_commit_fetch_resp(&resp) {
+                        Ok(bytes) => post_rpc_result(&port_ref, req_id, MESH_P2P_OK, &bytes),
+                        Err(e) => {
+                            let code = map_transport_error(&e);
+                            post_rpc_result(&port_ref, req_id, code, e.to_string().as_bytes());
+                        }
+                    },
+                    Err(e) => {
+                        let code = map_transport_error(&e);
+                        post_rpc_result(&port_ref, req_id, code, e.to_string().as_bytes());
+                    }
+                }
+            });
+            Ok(())
+        }) {
+            Ok(()) => MESH_P2P_OK,
+            Err(code) => code,
+        }
+    })
 }
 
 /// Validate a BLE small-frame payload against the 512-byte ceiling.
