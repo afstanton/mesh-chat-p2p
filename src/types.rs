@@ -46,6 +46,7 @@ pub enum TransportKind {
     InMemory,
     Lan,
     Ble,
+    Iroh,
 }
 
 /// Local endpoint metadata passed to `MeshTransport::start`.
@@ -170,4 +171,38 @@ pub trait BlobRangeResponder: Send + Sync {
         from: PeerId,
         req: BlobRangeRequest,
     ) -> Result<Bytes, TransportError>;
+}
+
+/// Request parameters for fetching missed MLS `Commit` handshake frames for
+/// `group_id` starting at `from_epoch` (inclusive).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitFetchRequest {
+    pub group_id: Vec<u8>,
+    pub from_epoch: u64,
+}
+
+/// A single cached MLS `Commit` handshake frame paired with its resulting epoch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitEntry {
+    pub epoch: u64,
+    pub commit_bytes: Bytes,
+}
+
+/// Ordered response to a [`CommitFetchRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitFetchResponse {
+    pub commits: Vec<CommitEntry>,
+}
+
+/// Supplies cached MLS `Commit` handshake frames in response to peer catch-up requests.
+///
+/// Implementations receive the authenticated requesting [`PeerId`] so they can
+/// verify group membership before serving commits.
+#[async_trait]
+pub trait CommitFetchResponder: Send + Sync {
+    async fn serve_commits(
+        &self,
+        from: PeerId,
+        req: CommitFetchRequest,
+    ) -> Result<CommitFetchResponse, TransportError>;
 }

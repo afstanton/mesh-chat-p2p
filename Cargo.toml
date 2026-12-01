@@ -1,19 +1,20 @@
 [package]
 name = "mesh-chat-p2p"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT"
-description = "Serverless peer-to-peer transport abstraction (Stage 1 LAN/mDNS and BLE framing) for encrypted chat."
+description = "Serverless peer-to-peer transport abstraction (Stage 1 LAN/mDNS, BLE framing, Stage 2 iroh internet P2P, carrier caching, and commit catch-up) for encrypted chat."
 repository = "https://github.com/afstanton/mesh-chat-p2p"
 readme = "README.md"
 exclude = ["bindings/", ".github/"]
-keywords = ["p2p", "mdns", "messaging", "offline-first"]
+keywords = ["p2p", "mdns", "iroh", "messaging", "offline-first"]
 categories = ["network-programming", "asynchronous"]
 
 [features]
-default = ["mdns"]
+default = ["mdns", "iroh"]
 mdns = ["dep:mdns-sd"]
+iroh = ["dep:iroh"]
 
 [dependencies]
 async-trait = "0.1"
@@ -21,6 +22,7 @@ blake3 = "1.8"
 bytes = "1"
 chacha20poly1305 = "0.10"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+iroh = { version = "1.5", optional = true }
 mdns-sd = { version = "0.17", optional = true }
 rand = "0.8"
 thiserror = "2"

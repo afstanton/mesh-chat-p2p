@@ -20,18 +20,24 @@ use zeroize::Zeroize;
 use crate::credits::CreditGate;
 use crate::error::TransportError;
 use crate::limits::{
-    MAX_CONCURRENT_SESSIONS, MAX_FRAME_BYTES, MAX_HANDSHAKE_BYTES, MAX_PEER_ERROR_BYTES,
-    MAX_PENDING_HANDSHAKES, MAX_RANGE_CHUNKS, MAX_RANGE_RESPONSE_BYTES,
+    MAX_COMMIT_FETCH_RESPONSE_BYTES, MAX_CONCURRENT_SESSIONS, MAX_FRAME_BYTES, MAX_HANDSHAKE_BYTES,
+    MAX_PEER_ERROR_BYTES, MAX_PENDING_HANDSHAKES, MAX_RANGE_CHUNKS, MAX_RANGE_RESPONSE_BYTES,
 };
 use crate::transport::MeshTransport;
 use crate::types::{
-    BlobRangeRequest, BlobRangeResponder, FrameAuthenticator, PeerEndpointInfo, PeerEvent, PeerId,
-    TransportKind,
+    BlobRangeRequest, BlobRangeResponder, CommitFetchRequest, CommitFetchResponder,
+    CommitFetchResponse, FrameAuthenticator, PeerEndpointInfo, PeerEvent, PeerId, TransportKind,
+};
+use crate::wire::{
+    decode_commit_fetch_req, decode_commit_fetch_resp, encode_commit_fetch_req,
+    encode_commit_fetch_resp,
 };
 
 const TAG_CHAT_FRAME: u8 = 0x01;
 const TAG_BLOB_REQ: u8 = 0x02;
 const TAG_BLOB_RESP: u8 = 0x03;
+const TAG_COMMIT_FETCH_REQ: u8 = 0x04;
+const TAG_COMMIT_FETCH_RESP: u8 = 0x05;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -97,6 +103,7 @@ struct LanInner {
     auth: Arc<dyn FrameAuthenticator>,
     credits: Arc<CreditGate>,
     responder: Option<Arc<dyn BlobRangeResponder>>,
+    commit_responder: Option<Arc<dyn CommitFetchResponder>>,
     bind_addr: SocketAddr,
     listen_addr: RwLock<Option<SocketAddr>>,
     events_tx: broadcast::Sender<PeerEvent>,
@@ -140,12 +147,24 @@ impl LanTransport {
         responder: Option<Arc<dyn BlobRangeResponder>>,
         bind_addr: SocketAddr,
     ) -> Self {
+        Self::new_with_responders(auth, credits, responder, None, bind_addr)
+    }
+
+    /// Create a new [`LanTransport`] with optional blob and commit-fetch responders.
+    pub fn new_with_responders(
+        auth: Arc<dyn FrameAuthenticator>,
+        credits: Arc<CreditGate>,
+        responder: Option<Arc<dyn BlobRangeResponder>>,
+        commit_responder: Option<Arc<dyn CommitFetchResponder>>,
+        bind_addr: SocketAddr,
+    ) -> Self {
         let (events_tx, _) = broadcast::channel(256);
         Self {
             inner: Arc::new(LanInner {
                 auth,
                 credits,
                 responder,
+                commit_responder,
                 bind_addr,
                 listen_addr: RwLock::new(None),
                 events_tx,
@@ -290,7 +309,8 @@ impl LanInner {
         mut rx_cipher: CipherState,
     ) -> Result<(), TransportError> {
         loop {
-            let ct = match read_len_prefixed(&mut reader, MAX_RANGE_RESPONSE_BYTES + 64).await {
+            let max_ct_bytes = MAX_RANGE_RESPONSE_BYTES.max(MAX_COMMIT_FETCH_RESPONSE_BYTES) + 64;
+            let ct = match read_len_prefixed(&mut reader, max_ct_bytes).await {
                 Ok(buf) => buf,
                 Err(TransportError::Closed) => return Ok(()),
                 Err(e) => return Err(e),
@@ -332,7 +352,19 @@ impl LanInner {
                     });
                 }
                 TAG_BLOB_RESP => {
-                    self.handle_blob_resp(peer_id, &pt[1..]).await?;
+                    self.handle_rpc_resp(peer_id, &pt[1..], MAX_RANGE_RESPONSE_BYTES)
+                        .await?;
+                }
+                TAG_COMMIT_FETCH_REQ => {
+                    let this = Arc::clone(self);
+                    let body = pt[1..].to_vec();
+                    tokio::spawn(async move {
+                        let _ = this.handle_commit_fetch_req(peer_id, &body).await;
+                    });
+                }
+                TAG_COMMIT_FETCH_RESP => {
+                    self.handle_rpc_resp(peer_id, &pt[1..], MAX_COMMIT_FETCH_RESPONSE_BYTES)
+                        .await?;
                 }
                 other => {
                     return Err(TransportError::Protocol(format!(
@@ -400,20 +432,79 @@ impl LanInner {
         self.send_encrypted(&peer_id, &resp).await
     }
 
-    async fn handle_blob_resp(&self, peer_id: PeerId, body: &[u8]) -> Result<(), TransportError> {
+    async fn handle_commit_fetch_req(
+        &self,
+        peer_id: PeerId,
+        body: &[u8],
+    ) -> Result<(), TransportError> {
+        if body.len() < 8 {
+            return Err(TransportError::Protocol(
+                "malformed commit fetch request".to_string(),
+            ));
+        }
+        let req_id = u64::from_le_bytes(body[0..8].try_into().unwrap());
+        let result = match decode_commit_fetch_req(&body[8..]) {
+            Ok(req) => {
+                if let Some(ref responder) = self.commit_responder {
+                    match responder.serve_commits(peer_id, req).await {
+                        Ok(resp) => encode_commit_fetch_resp(&resp),
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    Err(TransportError::Protocol(
+                        "peer has no commit fetch responder".to_string(),
+                    ))
+                }
+            }
+            Err(e) => Err(e),
+        };
+
+        let mut resp = BytesMut::with_capacity(1 + 8 + 1 + 64);
+        resp.put_u8(TAG_COMMIT_FETCH_RESP);
+        resp.put_u64_le(req_id);
+        match result {
+            Ok(bytes) if bytes.len() <= MAX_COMMIT_FETCH_RESPONSE_BYTES => {
+                resp.put_u8(1);
+                resp.extend_from_slice(&bytes);
+            }
+            Ok(_) => {
+                resp.put_u8(0);
+                resp.extend_from_slice(
+                    format!(
+                        "commit fetch response exceeds {MAX_COMMIT_FETCH_RESPONSE_BYTES} bytes"
+                    )
+                    .as_bytes(),
+                );
+            }
+            Err(e) => {
+                resp.put_u8(0);
+                let err_str = e.to_string();
+                let msg = truncate_utf8(&err_str, MAX_PEER_ERROR_BYTES);
+                resp.extend_from_slice(msg.as_bytes());
+            }
+        }
+        self.send_encrypted(&peer_id, &resp).await
+    }
+
+    async fn handle_rpc_resp(
+        &self,
+        peer_id: PeerId,
+        body: &[u8],
+        max_bytes: usize,
+    ) -> Result<(), TransportError> {
         if body.len() < 9 {
             return Err(TransportError::Protocol(
-                "malformed blob response".to_string(),
+                "malformed RPC response".to_string(),
             ));
         }
         let req_id = u64::from_le_bytes(body[0..8].try_into().unwrap());
         let ok = body[8];
         let payload = &body[9..];
         let res = if ok == 1 {
-            if payload.len() > MAX_RANGE_RESPONSE_BYTES {
+            if payload.len() > max_bytes {
                 Err(TransportError::TooLarge {
                     size: payload.len(),
-                    max: MAX_RANGE_RESPONSE_BYTES,
+                    max: max_bytes,
                 })
             } else {
                 Ok(Bytes::copy_from_slice(payload))
@@ -575,6 +666,51 @@ impl MeshTransport for LanTransport {
                 Err(TransportError::Timeout)
             }
         }
+    }
+
+    async fn fetch_commits(
+        &self,
+        peer: &PeerId,
+        req: CommitFetchRequest,
+    ) -> Result<CommitFetchResponse, TransportError> {
+        let encoded_req = encode_commit_fetch_req(&req)?;
+        let req_id = self.inner.next_req_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.inner
+            .pending_rpcs
+            .lock()
+            .await
+            .insert((*peer, req_id), tx);
+
+        let mut pt = BytesMut::with_capacity(1 + 8 + encoded_req.len());
+        pt.put_u8(TAG_COMMIT_FETCH_REQ);
+        pt.put_u64_le(req_id);
+        pt.extend_from_slice(&encoded_req);
+
+        if let Err(e) = self.inner.send_encrypted(peer, &pt).await {
+            self.inner
+                .pending_rpcs
+                .lock()
+                .await
+                .remove(&(*peer, req_id));
+            return Err(e);
+        }
+
+        let raw = match tokio::time::timeout(RPC_TIMEOUT, rx).await {
+            Ok(Ok(res)) => res?,
+            Ok(Err(_)) => return Err(TransportError::Closed),
+            Err(_) => {
+                self.inner
+                    .pending_rpcs
+                    .lock()
+                    .await
+                    .remove(&(*peer, req_id));
+                return Err(TransportError::Timeout);
+            }
+        };
+        let resp = decode_commit_fetch_resp(&raw)?;
+        crate::wire::validate_commit_fetch_resp(&resp, req.from_epoch)?;
+        Ok(resp)
     }
 }
 
