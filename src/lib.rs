@@ -9,6 +9,8 @@ pub mod error;
 pub mod iroh_transport;
 pub mod lan;
 pub mod limits;
+#[cfg(feature = "tor")]
+pub mod tor_transport;
 pub mod transport;
 pub mod types;
 pub mod wire;
@@ -20,6 +22,8 @@ pub use error::TransportError;
 #[cfg(feature = "iroh")]
 pub use iroh_transport::{IrohConfig, IrohRelayConfig, IrohTransport};
 pub use lan::LanTransport;
+#[cfg(feature = "tor")]
+pub use tor_transport::{TorConfig, TorTransport, parse_onion_addr};
 pub use transport::{InMemoryHub, InMemoryTransport, MeshTransport};
 pub use types::{
     BlobRangeRequest, BlobRangeResponder, CommitEntry, CommitFetchRequest, CommitFetchResponder,

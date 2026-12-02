@@ -13,6 +13,8 @@ Serverless peer-to-peer transport abstraction for encrypted messaging and Bao-ve
 - **Stage 2 (implemented)**:
   - `IrohTransport` (`iroh` feature): Internet P2P QUIC transport via `iroh` with NAT hole-punching, configurable relay/discovery (`IrohRelayConfig`), mutual `FrameAuthenticator` handshake bound to QUIC `EndpointId`s, and per-peer RPC concurrency limits.
   - `CarrierCache`: Standalone in-memory, quota-bounded store-and-forward cache (`16 MiB` total / `2 MiB` per peer / `7d` TTL / `64` commits per group) with per-entry overhead accounting and purge-on-removal helpers.
+- **Stage 3 (implemented, opt-in `tor` feature, MSRV 1.92)**:
+  - `TorTransport` (`tor` feature): Anonymous Tor transport via `arti-client` 0.49 over v3 `.onion` services with strict `<56-char-v3>.onion:<port>` address validation (`parse_onion_addr`), mutual Ed25519/X25519 ChaCha20Poly1305 encrypted streams bound to both `PeerId`s and the onion address, per-peer RPC concurrency limits, and `CreditGate` backpressure. Offline unit/duplex integration tests cover handshake, framing, RPCs, concurrency bounds, and session lifecycle without requiring a live Tor network.
 
 ## Verification
 

@@ -47,6 +47,7 @@ pub enum TransportKind {
     Lan,
     Ble,
     Iroh,
+    Tor,
 }
 
 /// Local endpoint metadata passed to `MeshTransport::start`.

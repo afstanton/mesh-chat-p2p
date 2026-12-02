@@ -12,7 +12,7 @@
    - Never reference private repositories, internal experiment IDs, or private documentation paths in code, comments, or tests.
 
 2. **Decoupled Transport Boundary:**
-   - `mesh-chat-p2p` handles **authenticated peer discovery, encrypted transport framing (Stage 1 LAN/mDNS/BLE and Stage 2 `iroh` internet P2P), credit-based backpressure, bounded carrier store-and-forward caching (`CarrierCache`), opaque blob range transport, and opaque commit-fetch catch-up (`CommitFetchRequest`/`CommitFetchResponse`)**.
+   - `mesh-chat-p2p` handles **authenticated peer discovery, encrypted transport framing (Stage 1 LAN/mDNS/BLE, Stage 2 `iroh` internet P2P, and Stage 3 opt-in `tor` via `arti`), credit-based backpressure, bounded carrier store-and-forward caching (`CarrierCache`), opaque blob range transport, and opaque commit-fetch catch-up (`CommitFetchRequest`/`CommitFetchResponse`)**.
    - It never depends on `mesh-chat` internals, OpenMLS, or `redb` vault storage. Any group/membership/authorization policy is supplied by the caller via minimal traits (`FrameAuthenticator`, `BlobRangeResponder`, `CommitFetchResponder`).
 
 3. **Defensive Ceilings & Resource Bounds:**
