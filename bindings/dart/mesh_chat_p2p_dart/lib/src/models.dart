@@ -8,7 +8,8 @@ enum P2pTransportKind {
   inMemory(0),
   lan(1),
   ble(2),
-  iroh(3);
+  iroh(3),
+  tor(4);
 
   const P2pTransportKind(this.wireTag);
   final int wireTag;
@@ -18,6 +19,7 @@ enum P2pTransportKind {
     1 => P2pTransportKind.lan,
     2 => P2pTransportKind.ble,
     3 => P2pTransportKind.iroh,
+    4 => P2pTransportKind.tor,
     _ => throw ProtocolP2pException('Unknown transport kind tag: $tag'),
   };
 }

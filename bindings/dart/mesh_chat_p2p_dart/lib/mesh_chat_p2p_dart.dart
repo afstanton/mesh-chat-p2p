@@ -6,3 +6,4 @@ export 'src/exceptions.dart';
 export 'src/iroh_transport.dart';
 export 'src/lan_transport.dart';
 export 'src/models.dart';
+export 'src/tor_transport.dart';

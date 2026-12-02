@@ -3,6 +3,9 @@
 mod carrier_ffi;
 mod dart_dl;
 mod iroh_ffi;
+mod tor_ffi;
+
+pub use tor_ffi::*;
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -314,6 +317,7 @@ fn kind_tag(kind: TransportKind) -> u8 {
         TransportKind::Lan => 1,
         TransportKind::Ble => 2,
         TransportKind::Iroh => 3,
+        TransportKind::Tor => 4,
     }
 }
 

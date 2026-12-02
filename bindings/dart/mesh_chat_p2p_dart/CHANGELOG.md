@@ -1,3 +1,9 @@
+## 0.3.0
+
+- Upgraded native dependency to `mesh-chat-p2p 0.3.0` with the `tor` feature enabled (`arti-client 0.49` + `static-sqlite`, MSRV 1.92; increases native binary size and build time for all consumers).
+- Added `TorP2pTransport` (`parseOnionAddr`, single-flight `start` with timeout, cached `localOnionAddr`, fail-fast `connect`, `sendFrame`, `setGroupCommitPeers`, `cacheCommit`, `fetchCommits`, `grantCredits`, `shutdown`, `dispose`) and `P2pTransportKind.tor`.
+- Automated Dart tests verify wire tags, address/argument validation, pre-start guards, and disposal lifecycle offline without requiring a live Tor network.
+
 ## 0.2.0
 
 - Upgraded native dependency to `mesh-chat-p2p 0.2.0`.
