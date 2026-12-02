@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -205,6 +206,41 @@ void main() {
           ),
           throwsA(isA<DisposedP2pException>()),
         );
+      } finally {
+        if (dir.existsSync()) {
+          dir.deleteSync(recursive: true);
+        }
+      }
+    },
+  );
+
+  test(
+    'TorP2pTransport.start failure does not leak unhandled zone errors',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('mesh_p2p_tor_zone_');
+      final unhandled = <Object>[];
+      try {
+        await runZonedGuarded(
+          () async {
+            final tor = TorP2pTransport.create(
+              seed: _fill32(0x41),
+              stateDir: '${dir.path}/state',
+              cacheDir: '${dir.path}/cache',
+            );
+            try {
+              final startFuture = tor.start();
+              tor.shutdown();
+              await expectLater(startFuture, throwsA(isA<P2pException>()));
+              await Future<void>.delayed(const Duration(milliseconds: 50));
+            } finally {
+              tor.dispose();
+            }
+          },
+          (error, _) {
+            unhandled.add(error);
+          },
+        );
+        expect(unhandled, isEmpty);
       } finally {
         if (dir.existsSync()) {
           dir.deleteSync(recursive: true);

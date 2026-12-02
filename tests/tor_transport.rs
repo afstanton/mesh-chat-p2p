@@ -531,3 +531,103 @@ async fn tor_rpc_concurrency_limit_returns_backpressure() {
     alice.shutdown().await;
     bob.shutdown().await;
 }
+
+#[tokio::test]
+async fn tor_drop_aborts_tasks_and_disconnects_peer() {
+    let alice_auth = Arc::new(Ed25519Authenticator::from_seed([0x81; 32]));
+    let bob_auth = Arc::new(Ed25519Authenticator::from_seed([0x82; 32]));
+    let alice = TorTransport::new(TorConfig::new("/tmp/drp-a", "/tmp/drp-a-c"), alice_auth);
+    let bob = TorTransport::new(TorConfig::new("/tmp/drp-b", "/tmp/drp-b-c"), bob_auth);
+    let mut bob_events = bob.peer_events();
+
+    let (s_bob, s_alice) = tokio::io::duplex(64 * 1024);
+    let accept = tokio::spawn({
+        let alice = alice.clone();
+        async move { alice.accept_stream(s_alice).await }
+    });
+    bob.connect_stream(s_bob, Some(alice.peer_id()))
+        .await
+        .expect("connect");
+    let alice_peer = alice.peer_id();
+    accept.await.expect("join").expect("accept");
+
+    assert!(matches!(
+        bob_events.recv().await.expect("connected"),
+        PeerEvent::Connected { .. }
+    ));
+
+    // Drop the last public handle of `alice` without calling `shutdown()`.
+    drop(alice);
+
+    // Bob must observe Disconnected because Alice's background reader task was aborted.
+    let evt = tokio::time::timeout(Duration::from_secs(2), bob_events.recv())
+        .await
+        .expect("disconnect event timeout")
+        .expect("disconnect event");
+    assert!(matches!(
+        evt,
+        PeerEvent::Disconnected { peer_id, kind: TransportKind::Tor, .. } if peer_id == alice_peer
+    ));
+
+    bob.shutdown().await;
+}
+
+struct LargeCommitResponder;
+
+#[async_trait]
+impl CommitFetchResponder for LargeCommitResponder {
+    async fn serve_commits(
+        &self,
+        _from: PeerId,
+        req: CommitFetchRequest,
+    ) -> Result<CommitFetchResponse, TransportError> {
+        let commits = (0..4u64)
+            .map(|i| CommitEntry {
+                epoch: req.from_epoch + i,
+                commit_bytes: Bytes::from(vec![0xABu8; 768 * 1024]),
+            })
+            .collect();
+        Ok(CommitFetchResponse { commits })
+    }
+}
+
+#[tokio::test]
+async fn tor_fetch_commits_supports_3_mib_response() {
+    let alice_auth = Arc::new(Ed25519Authenticator::from_seed([0x91; 32]));
+    let bob_auth = Arc::new(Ed25519Authenticator::from_seed([0x92; 32]));
+    let alice = TorTransport::with_responders(
+        TorConfig::new("/tmp/lg-a", "/tmp/lg-a-c"),
+        alice_auth,
+        CreditGate::default(),
+        None,
+        Some(Arc::new(LargeCommitResponder)),
+    );
+    let bob = TorTransport::new(TorConfig::new("/tmp/lg-b", "/tmp/lg-b-c"), bob_auth);
+
+    let (s_bob, s_alice) = tokio::io::duplex(4 * 1024 * 1024);
+    let accept = tokio::spawn({
+        let alice = alice.clone();
+        async move { alice.accept_stream(s_alice).await }
+    });
+    bob.connect_stream(s_bob, Some(alice.peer_id()))
+        .await
+        .expect("connect");
+    accept.await.expect("join").expect("accept");
+
+    let resp = bob
+        .fetch_commits(
+            &alice.peer_id(),
+            CommitFetchRequest {
+                group_id: vec![1, 2, 3],
+                from_epoch: 5,
+            },
+        )
+        .await
+        .expect("3 MiB commit response must succeed");
+    assert_eq!(resp.commits.len(), 4);
+    let total_bytes: usize = resp.commits.iter().map(|c| c.commit_bytes.len()).sum();
+    assert_eq!(total_bytes, 3 * 1024 * 1024);
+
+    alice.shutdown().await;
+    bob.shutdown().await;
+}

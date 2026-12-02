@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use arti_client::config::TorClientConfigBuilder;
@@ -229,6 +229,7 @@ struct TorInner {
     pending_rpcs: PendingRpcMap,
     next_req_id: AtomicU64,
     next_session_id: AtomicU64,
+    public_handles: AtomicUsize,
     handshake_sem: Arc<Semaphore>,
     lifecycle: Mutex<TorLifecycle>,
 }
@@ -243,11 +244,19 @@ struct TorInner {
 /// and enforce group membership in [`BlobRangeResponder`] and
 /// [`CommitFetchResponder`] using the authenticated `from: PeerId`.
 ///
-/// Dropping [`TorTransport`] (or calling [`TorTransport::shutdown`]) stops the
-/// onion service and background tasks.
-#[derive(Clone)]
+/// Dropping the last public [`TorTransport`] handle (or calling
+/// [`TorTransport::shutdown`]) stops the onion service and background tasks.
 pub struct TorTransport {
     inner: Arc<TorInner>,
+}
+
+impl Clone for TorTransport {
+    fn clone(&self) -> Self {
+        self.inner.public_handles.fetch_add(1, Ordering::Relaxed);
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
 }
 
 impl TorTransport {
@@ -278,6 +287,7 @@ impl TorTransport {
                 pending_rpcs: Arc::new(Mutex::new(HashMap::new())),
                 next_req_id: AtomicU64::new(1),
                 next_session_id: AtomicU64::new(1),
+                public_handles: AtomicUsize::new(1),
                 handshake_sem: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
                 lifecycle: Mutex::new(TorLifecycle::default()),
             }),
@@ -446,7 +456,7 @@ impl TorTransport {
 
 impl Drop for TorTransport {
     fn drop(&mut self) {
-        if Arc::strong_count(&self.inner) == 1
+        if self.inner.public_handles.fetch_sub(1, Ordering::AcqRel) == 1
             && let Ok(mut guard) = self.inner.lifecycle.try_lock()
         {
             guard.state = LifecycleState::Stopped;
@@ -1081,7 +1091,7 @@ async fn send_encrypted_record(
     let sealed = cipher.seal(plaintext)?;
     let len = u32::try_from(sealed.len()).map_err(|_| TransportError::TooLarge {
         size: sealed.len(),
-        max: MAX_RANGE_RESPONSE_BYTES,
+        max: MAX_RANGE_RESPONSE_BYTES.max(MAX_COMMIT_FETCH_RESPONSE_BYTES),
     })?;
     tokio::time::timeout(WRITE_TIMEOUT, async {
         wr.write_all(&len.to_be_bytes()).await?;
@@ -1102,7 +1112,7 @@ async fn read_encrypted_record<R: AsyncRead + Unpin>(
         .await
         .map_err(TransportError::Io)?;
     let len = u32::from_be_bytes(len_buf) as usize;
-    let max_cipher = MAX_RANGE_RESPONSE_BYTES + 256;
+    let max_cipher = MAX_RANGE_RESPONSE_BYTES.max(MAX_COMMIT_FETCH_RESPONSE_BYTES) + 256;
     if len == 0 || len > max_cipher {
         return Err(TransportError::TooLarge {
             size: len,

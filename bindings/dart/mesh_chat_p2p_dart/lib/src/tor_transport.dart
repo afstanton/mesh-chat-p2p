@@ -344,7 +344,8 @@ class TorP2pTransport implements ffi.Finalizable {
       _pendingRpcs.remove(reqId);
       return Future.error(e, st);
     }
-    final future = completer.future
+    late final Future<String> wrapped;
+    wrapped = completer.future
         .then(utf8.decode)
         .timeout(
           timeout,
@@ -354,14 +355,14 @@ class TorP2pTransport implements ffi.Finalizable {
               'TorP2pTransport.start() timed out waiting for Arti bootstrap',
             );
           },
-        );
-    _startingFuture = future;
-    future.whenComplete(() {
-      if (identical(_startingFuture, future)) {
-        _startingFuture = null;
-      }
-    });
-    return future;
+        )
+        .whenComplete(() {
+          if (identical(_startingFuture, wrapped)) {
+            _startingFuture = null;
+          }
+        });
+    _startingFuture = wrapped;
+    return wrapped;
   }
 
   /// Asynchronously dial a remote peer's v3 `.onion:<port>` [onionAddr] over
