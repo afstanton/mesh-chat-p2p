@@ -1,3 +1,8 @@
+## 0.3.1
+
+- Upgraded native dependency to `mesh-chat-p2p 0.3.1` (tracks public `TorTransport` handles on `Drop` and raises the Tor encrypted record receive ceiling to 4 MiB for `fetchCommits`).
+- Fixed `TorP2pTransport.start()` so startup/timeout failures return on a single future chain without leaking unhandled zone errors.
+
 ## 0.3.0
 
 - Upgraded native dependency to `mesh-chat-p2p 0.3.0` with the `tor` feature enabled (`arti-client 0.49` + `static-sqlite`, MSRV 1.92; increases native binary size and build time for all consumers).

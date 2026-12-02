@@ -2972,9 +2972,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-chat-p2p"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df69773ef77142520076b279753065122c917a10fd330fe30ce17f776a5a80d3"
+checksum = "dc0fedc29e2f790ef63c3c842651f8775bbea6971fcb2e846ed3dc036fb716a9"
 dependencies = [
  "arti-client",
  "async-trait",
@@ -2999,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "mesh_chat_p2p_ffi"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "bytes",
