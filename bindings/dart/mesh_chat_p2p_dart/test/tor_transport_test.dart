@@ -248,4 +248,55 @@ void main() {
       }
     },
   );
+
+  test(
+    'TorP2pTransport.deriveTorSeed matches known-answer vector and validates length',
+    () {
+      final derived = TorP2pTransport.deriveTorSeed(_fill32(0x42));
+      expect(
+        derived,
+        Uint8List.fromList([
+          0x0a,
+          0xdd,
+          0x27,
+          0xeb,
+          0x42,
+          0x67,
+          0x65,
+          0x3e,
+          0x45,
+          0x1c,
+          0xb8,
+          0x42,
+          0xdf,
+          0xca,
+          0xc8,
+          0x0a,
+          0x2b,
+          0x4e,
+          0xa2,
+          0xd0,
+          0x8c,
+          0xfe,
+          0xe8,
+          0x48,
+          0xf9,
+          0x42,
+          0x2e,
+          0x48,
+          0x06,
+          0xa4,
+          0x2f,
+          0xf1,
+        ]),
+      );
+
+      for (final badLen in [16, 33]) {
+        expect(
+          () => TorP2pTransport.deriveTorSeed(Uint8List(badLen)),
+          throwsA(isA<InvalidArgumentsP2pException>()),
+        );
+      }
+    },
+  );
 }

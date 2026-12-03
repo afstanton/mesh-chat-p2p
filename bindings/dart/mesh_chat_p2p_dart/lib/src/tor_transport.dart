@@ -55,6 +55,33 @@ class TorP2pTransport implements ffi.Finalizable {
     P2pBindings.torFreePtr.attach(this, _handle, detach: this);
   }
 
+  /// Derive a domain-separated 32-byte Tor transport seed from a 32-byte
+  /// [masterSeed] so Tor mode does not share a linkable `PeerId` with LAN or
+  /// Iroh transports.
+  ///
+  /// [TorP2pTransport.create] uses its `seed` argument as-is without deriving
+  /// it; pass the output of [deriveTorSeed] to isolate the Tor `PeerId`.
+  /// Switching an existing Tor identity to a derived seed changes its Tor
+  /// `PeerId`, so existing peer allowlists must be updated.
+  static Uint8List deriveTorSeed(Uint8List masterSeed) {
+    if (masterSeed.length != 32) {
+      throw const InvalidArgumentsP2pException('masterSeed must be 32 bytes');
+    }
+    final inBuf = calloc<ffi.Uint8>(32);
+    final outBuf = calloc<ffi.Uint8>(32);
+    try {
+      inBuf.asTypedList(32).setAll(0, masterSeed);
+      final res = mesh_chat_p2p_derive_tor_seed(inBuf, 32, outBuf);
+      P2pBindings.checkResult(res, 'Failed to derive Tor seed');
+      return Uint8List.fromList(outBuf.asTypedList(32));
+    } finally {
+      inBuf.asTypedList(32).fillRange(0, 32, 0);
+      outBuf.asTypedList(32).fillRange(0, 32, 0);
+      calloc.free(inBuf);
+      calloc.free(outBuf);
+    }
+  }
+
   /// Strictly parse and validate a `<56-char-v3>.onion:<port>` address.
   ///
   /// Rejects clearnet hostnames, IPv4/IPv6 literals, v2 `.onion` addresses,
@@ -83,6 +110,9 @@ class TorP2pTransport implements ffi.Finalizable {
 
   /// Create a new [TorP2pTransport] from a 32-byte Ed25519 device signing
   /// [seed] and Arti persistence directories ([stateDir], [cacheDir]).
+  ///
+  /// [seed] is used as-is; call [deriveTorSeed] first if deriving from a shared
+  /// master P2P seed so the Tor `PeerId` is not linkable to LAN or Iroh.
   ///
   /// Native and arena copies of [seed] are zeroized immediately; callers should
   /// zeroize their own `Uint8List` buffer once this call returns.

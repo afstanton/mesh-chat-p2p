@@ -9,7 +9,8 @@ use mesh_chat_p2p::limits::{CARRIER_MAX_GROUP_ID_BYTES, MAX_FRAME_BYTES};
 use mesh_chat_p2p::wire::encode_commit_fetch_resp;
 use mesh_chat_p2p::{
     CarrierCache, CommitFetchRequest, CreditGate, Ed25519Authenticator, FrameAuthenticator,
-    MeshTransport, PeerEndpointInfo, PeerId, TorConfig, TorTransport, parse_onion_addr,
+    MeshTransport, PeerEndpointInfo, PeerId, TorConfig, TorTransport, derive_tor_seed,
+    parse_onion_addr,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinHandle;
@@ -89,6 +90,34 @@ fn read_utf8(ptr: *const u8, len: usize, label: &str) -> Result<String, i32> {
     std::str::from_utf8(slice).map(str::to_string).map_err(|_| {
         set_last_error(format!("{label} is not valid UTF-8"));
         MESH_P2P_ERR_INVALID_ARG
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mesh_chat_p2p_derive_tor_seed(
+    master_seed_ptr: *const u8,
+    master_seed_len: usize,
+    out_seed32: *mut u8,
+) -> i32 {
+    crate::ffi_guard("mesh_chat_p2p_derive_tor_seed", || {
+        if out_seed32.is_null() {
+            set_last_error("null out_seed32");
+            return MESH_P2P_ERR_INVALID_ARG;
+        }
+        // SAFETY: `read_fixed_32` validates pointer and 32-byte length.
+        let mut master_seed =
+            match unsafe { read_fixed_32(master_seed_ptr, master_seed_len, "master_seed") } {
+                Ok(seed) => seed,
+                Err(code) => return code,
+            };
+        let mut derived = derive_tor_seed(&master_seed);
+        // SAFETY: `out_seed32` checked non-null above and caller provides 32 bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(derived.as_ptr(), out_seed32, 32);
+        }
+        master_seed.zeroize();
+        derived.zeroize();
+        MESH_P2P_OK
     })
 }
 
@@ -685,5 +714,49 @@ pub unsafe extern "C" fn mesh_chat_p2p_tor_free(handle: *mut TorTransportHandle)
                 inner.runtime.block_on(inner.transport.shutdown());
             }
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derive_tor_seed_ffi_validates_inputs_and_matches_kat() {
+        let master = [0x42u8; 32];
+        let mut out = [0u8; 32];
+
+        // SAFETY: `master` and `out` are valid 32-byte stack buffers.
+        let rc = unsafe {
+            mesh_chat_p2p_derive_tor_seed(master.as_ptr(), master.len(), out.as_mut_ptr())
+        };
+        assert_eq!(rc, MESH_P2P_OK);
+        assert_eq!(
+            out,
+            [
+                0x0a, 0xdd, 0x27, 0xeb, 0x42, 0x67, 0x65, 0x3e, 0x45, 0x1c, 0xb8, 0x42, 0xdf, 0xca,
+                0xc8, 0x0a, 0x2b, 0x4e, 0xa2, 0xd0, 0x8c, 0xfe, 0xe8, 0x48, 0xf9, 0x42, 0x2e, 0x48,
+                0x06, 0xa4, 0x2f, 0xf1,
+            ]
+        );
+
+        // SAFETY: Testing null `out_seed32` rejection.
+        let rc_null_out = unsafe {
+            mesh_chat_p2p_derive_tor_seed(master.as_ptr(), master.len(), std::ptr::null_mut())
+        };
+        assert_eq!(rc_null_out, MESH_P2P_ERR_INVALID_ARG);
+
+        // SAFETY: Testing null `master_seed_ptr` rejection.
+        let rc_null_in =
+            unsafe { mesh_chat_p2p_derive_tor_seed(std::ptr::null(), 32, out.as_mut_ptr()) };
+        assert_eq!(rc_null_in, MESH_P2P_ERR_INVALID_ARG);
+
+        for bad_len in [16usize, 33usize] {
+            let buf = vec![0x42u8; bad_len];
+            // SAFETY: `buf` has length `bad_len` and `out` is a 32-byte buffer.
+            let rc_len =
+                unsafe { mesh_chat_p2p_derive_tor_seed(buf.as_ptr(), buf.len(), out.as_mut_ptr()) };
+            assert_eq!(rc_len, MESH_P2P_ERR_INVALID_ARG);
+        }
     }
 }

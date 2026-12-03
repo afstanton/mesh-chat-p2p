@@ -579,6 +579,15 @@ external int mesh_chat_p2p_tor_fetch_commits_async(
   int fromEpoch,
 );
 
+@ffi.Native<
+  ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Size, ffi.Pointer<ffi.Uint8>)
+>()
+external int mesh_chat_p2p_derive_tor_seed(
+  ffi.Pointer<ffi.Uint8> masterSeedPtr,
+  int masterSeedLen,
+  ffi.Pointer<ffi.Uint8> outSeed32,
+);
+
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<ffi.Void>)>()
 external int mesh_chat_p2p_tor_shutdown(ffi.Pointer<ffi.Void> handle);
 

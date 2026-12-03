@@ -1,3 +1,8 @@
+## 0.3.2
+
+- Upgraded native dependency to `mesh-chat-p2p 0.3.2` (0700 Tor state/cache directory creation with symlink rejection, byte-bounded per-session chat queue, and `derive_tor_seed`).
+- Added `TorP2pTransport.deriveTorSeed` for domain-separated Tor peer identity derivation. `TorP2pTransport.create` does not auto-derive seeds; callers opt in by passing `TorP2pTransport.deriveTorSeed(masterSeed)`, which changes the Tor `PeerId` for existing deployments.
+
 ## 0.3.1
 
 - Upgraded native dependency to `mesh-chat-p2p 0.3.1` (tracks public `TorTransport` handles on `Drop` and raises the Tor encrypted record receive ceiling to 4 MiB for `fetchCommits`).
