@@ -30,3 +30,40 @@ pub use types::{
     CommitFetchResponse, Ed25519Authenticator, FrameAuthenticator, PeerEndpointInfo, PeerEvent,
     PeerId, TransportKind,
 };
+
+/// Derives a domain-separated 32-byte seed for Tor transport identity from a
+/// master P2P seed so Tor mode does not share a linkable `PeerId` with LAN or
+/// Iroh transports.
+pub fn derive_tor_seed(master_p2p_seed: &[u8; 32]) -> [u8; 32] {
+    blake3::derive_key("mesh-chat-p2p:tor-peer-seed:v1", master_p2p_seed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derive_tor_seed_is_deterministic_and_distinct_from_master() {
+        let master = [0x42u8; 32];
+        let other = [0x43u8; 32];
+        let tor_a = derive_tor_seed(&master);
+        let tor_b = derive_tor_seed(&master);
+        let tor_other = derive_tor_seed(&other);
+
+        assert_eq!(tor_a, tor_b);
+        assert_ne!(tor_a, master);
+        assert_ne!(tor_a, tor_other);
+        assert_eq!(
+            tor_a,
+            [
+                0x0a, 0xdd, 0x27, 0xeb, 0x42, 0x67, 0x65, 0x3e, 0x45, 0x1c, 0xb8, 0x42, 0xdf, 0xca,
+                0xc8, 0x0a, 0x2b, 0x4e, 0xa2, 0xd0, 0x8c, 0xfe, 0xe8, 0x48, 0xf9, 0x42, 0x2e, 0x48,
+                0x06, 0xa4, 0x2f, 0xf1,
+            ]
+        );
+
+        let master_id = Ed25519Authenticator::from_seed(master).peer_id();
+        let tor_id = Ed25519Authenticator::from_seed(tor_a).peer_id();
+        assert_ne!(master_id, tor_id);
+    }
+}

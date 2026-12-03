@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use futures::StreamExt;
 use safelog::DisplayRedacted as _;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
-use tokio::sync::{Mutex, RwLock, Semaphore, broadcast, oneshot};
+use tokio::sync::{Mutex, RwLock, Semaphore, broadcast, mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinHandle};
 use tor_cell::relaycell::msg::{Connected, End};
 use tor_hsservice::{HsNickname, RunningOnionService, handle_rend_requests};
@@ -49,6 +49,8 @@ const HANDSHAKE_DOMAIN: &[u8] = b"mesh-chat-p2p-tor-v1";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_QUEUED_CHAT_FRAMES_PER_PEER: usize = 64;
+const MAX_QUEUED_CHAT_BYTES_PER_PEER: usize = 4 * 1024 * 1024;
 
 /// Default virtual port used by the Mesh Chat v3 onion service.
 pub const DEFAULT_TOR_ONION_PORT: u16 = 9471;
@@ -198,6 +200,7 @@ struct TorPeerSession {
     writer: Mutex<(BoxedWriter, CipherState)>,
     rpc_sem: Arc<Semaphore>,
     reader_abort: Mutex<Option<AbortHandle>>,
+    delivery_abort: Mutex<Option<AbortHandle>>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -504,6 +507,15 @@ impl MeshTransport for TorTransport {
             }
         };
 
+        if let Err(e) = ensure_private_dir(&self.inner.config.state_dir) {
+            reset_on_err().await;
+            return Err(e);
+        }
+        if let Err(e) = ensure_private_dir(&self.inner.config.cache_dir) {
+            reset_on_err().await;
+            return Err(e);
+        }
+
         let tor_cfg: TorClientConfig = match TorClientConfigBuilder::from_directories(
             &self.inner.config.state_dir,
             &self.inner.config.cache_dir,
@@ -801,6 +813,7 @@ where
         writer: Mutex::new((Box::new(wr), wr_cipher)),
         rpc_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_RPCS_PER_PEER)),
         reader_abort: Mutex::new(None),
+        delivery_abort: Mutex::new(None),
     });
     let replaced = {
         let mut guard = inner.sessions.write().await;
@@ -811,6 +824,9 @@ where
     };
     if let Some(old_session) = replaced {
         if let Some(handle) = old_session.reader_abort.lock().await.take() {
+            handle.abort();
+        }
+        if let Some(handle) = old_session.delivery_abort.lock().await.take() {
             handle.abort();
         }
         let mut pending = inner.pending_rpcs.lock().await;
@@ -836,15 +852,43 @@ where
         kind: TransportKind::Tor,
     });
 
+    let queued_bytes_sem = Arc::new(Semaphore::new(MAX_QUEUED_CHAT_BYTES_PER_PEER));
+    let (frame_tx, mut frame_rx) = mpsc::channel::<(Bytes, tokio::sync::OwnedSemaphorePermit)>(
+        MAX_QUEUED_CHAT_FRAMES_PER_PEER,
+    );
+    let inner_deliv = Arc::clone(&inner);
+    let delivery_task = tokio::spawn(async move {
+        while let Some((body, _permit)) = frame_rx.recv().await {
+            let Ok(generation) = inner_deliv.credits.acquire(body.len()).await else {
+                break;
+            };
+            let _ = inner_deliv.events_tx.send(PeerEvent::FrameReceived {
+                from: peer_id,
+                kind: TransportKind::Tor,
+                generation,
+                frame: body,
+            });
+        }
+    });
+    *session.delivery_abort.lock().await = Some(delivery_task.abort_handle());
+
     let inner_rd = Arc::clone(&inner);
     let session_rd = Arc::clone(&session);
+    let queued_bytes_rd = Arc::clone(&queued_bytes_sem);
     let task = tokio::spawn(async move {
         let mut cipher = rd_cipher;
         let reason = loop {
             match read_encrypted_record(&mut rd, &mut cipher).await {
                 Ok(plain) => {
-                    if let Err(e) =
-                        handle_inbound_plaintext(&inner_rd, &session_rd, peer_id, plain).await
+                    if let Err(e) = handle_inbound_plaintext(
+                        &inner_rd,
+                        &session_rd,
+                        &frame_tx,
+                        &queued_bytes_rd,
+                        peer_id,
+                        plain,
+                    )
+                    .await
                     {
                         break e.to_string();
                     }
@@ -852,6 +896,10 @@ where
                 Err(e) => break e.to_string(),
             }
         };
+        drop(frame_tx);
+        if let Some(handle) = session_rd.delivery_abort.lock().await.take() {
+            handle.abort();
+        }
 
         let mut guard = inner_rd.sessions.write().await;
         let was_active = guard
@@ -886,12 +934,15 @@ where
     let mut lifecycle = inner.lifecycle.lock().await;
     lifecycle.tasks.retain(|h| !h.is_finished());
     lifecycle.tasks.push(task);
+    lifecycle.tasks.push(delivery_task);
     Ok(())
 }
 
 async fn handle_inbound_plaintext(
     inner: &Arc<TorInner>,
     session: &Arc<TorPeerSession>,
+    frame_tx: &mpsc::Sender<(Bytes, tokio::sync::OwnedSemaphorePermit)>,
+    queued_bytes_sem: &Arc<Semaphore>,
     from: PeerId,
     plain: Vec<u8>,
 ) -> Result<(), TransportError> {
@@ -904,19 +955,25 @@ async fn handle_inbound_plaintext(
     let body = &plain[1..];
     match tag {
         TAG_CHAT_FRAME => {
-            if body.len() > MAX_FRAME_BYTES {
+            let body_len = plain.len().saturating_sub(1);
+            if body_len > MAX_FRAME_BYTES {
                 return Err(TransportError::TooLarge {
-                    size: body.len(),
+                    size: body_len,
                     max: MAX_FRAME_BYTES,
                 });
             }
-            let generation = inner.credits.acquire(body.len()).await?;
-            let _ = inner.events_tx.send(PeerEvent::FrameReceived {
-                from,
-                kind: TransportKind::Tor,
-                generation,
-                frame: Bytes::copy_from_slice(body),
-            });
+            let permit_count = u32::try_from(body_len).map_err(|_| TransportError::TooLarge {
+                size: body_len,
+                max: MAX_FRAME_BYTES,
+            })?;
+            let permit = Arc::clone(queued_bytes_sem)
+                .try_acquire_many_owned(permit_count)
+                .map_err(|_| TransportError::Backpressure)?;
+            let body = Bytes::from(plain).slice(1..);
+            frame_tx.try_send((body, permit)).map_err(|e| match e {
+                mpsc::error::TrySendError::Full(_) => TransportError::Backpressure,
+                mpsc::error::TrySendError::Closed(_) => TransportError::Closed,
+            })?;
             Ok(())
         }
         TAG_BLOB_REQ => {
@@ -1348,4 +1405,303 @@ async fn server_handshake<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     s2c.zeroize();
 
     Ok((client_peer_id, rd_cipher, wr_cipher))
+}
+
+fn ensure_private_dir(path: &Path) -> Result<(), TransportError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(TransportError::InvalidArgument(
+                    "Tor directory path must not be a symlink".to_string(),
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(TransportError::Io(e)),
+        }
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+            .map_err(TransportError::Io)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .map_err(TransportError::Io)?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(path).map_err(TransportError::Io)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::credits::SharedCreditGate;
+    use crate::types::Ed25519Authenticator;
+
+    #[test]
+    #[cfg(unix)]
+    fn ensure_private_dir_sets_0700_and_tightens_existing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "mesh_p2p_dir_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let fresh = base.join("fresh");
+        ensure_private_dir(&fresh).expect("create fresh");
+        let mode = std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+
+        let loose = base.join("loose");
+        std::fs::create_dir_all(&loose).unwrap();
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_dir(&loose).expect("tighten loose");
+        let mode2 = std::fs::metadata(&loose).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode2, 0o700);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_private_dir_rejects_symlink() {
+        let base = std::env::temp_dir().join(format!(
+            "mesh_chat_p2p_tor_symlink_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let target = base.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = ensure_private_dir(&link).unwrap_err();
+        assert!(matches!(err, TransportError::InvalidArgument(_)));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    struct NoopCommitResponder;
+
+    #[async_trait]
+    impl CommitFetchResponder for NoopCommitResponder {
+        async fn serve_commits(
+            &self,
+            _from: PeerId,
+            _req: CommitFetchRequest,
+        ) -> Result<CommitFetchResponse, TransportError> {
+            Ok(CommitFetchResponse {
+                commits: Vec::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn credits_exhaustion_does_not_block_rpcs_on_tor_session() {
+        let auth_a = Arc::new(Ed25519Authenticator::from_seed([0x11; 32]));
+        let auth_b: Arc<dyn FrameAuthenticator> =
+            Arc::new(Ed25519Authenticator::from_seed([0x22; 32]));
+        let credits_b = SharedCreditGate::new(CreditGate::new(1, MAX_FRAME_BYTES));
+
+        let inner_b = Arc::new(TorInner {
+            config: TorConfig::new(PathBuf::from("/tmp/s"), PathBuf::from("/tmp/c")),
+            auth: Arc::clone(&auth_b),
+            credits: credits_b.clone(),
+            events_tx: broadcast::channel(16).0,
+            blob_responder: None,
+            commit_responder: Some(Arc::new(NoopCommitResponder)),
+            local_onion_addr: RwLock::new(None),
+            sessions: RwLock::new(HashMap::new()),
+            pending_rpcs: Arc::new(Mutex::new(HashMap::new())),
+            next_req_id: AtomicU64::new(1),
+            next_session_id: AtomicU64::new(1),
+            handshake_sem: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
+            lifecycle: Mutex::new(TorLifecycle {
+                state: LifecycleState::Running,
+                generation: 1,
+                ..Default::default()
+            }),
+            public_handles: AtomicUsize::new(1),
+        });
+
+        let (client_stream, server_stream) = tokio::io::duplex(64 * 1024);
+        let (mut c_rd, mut c_wr) = tokio::io::split(client_stream);
+        let (mut s_rd, mut s_wr) = tokio::io::split(server_stream);
+
+        let (c_res, s_res) = tokio::join!(
+            client_handshake(&*auth_a, &mut c_rd, &mut c_wr, None, None),
+            server_handshake(&*auth_b, &mut s_rd, &mut s_wr, None),
+        );
+        let (peer_b_id, mut c_rd_cipher, mut c_wr_cipher) = c_res.unwrap();
+        let (peer_a_id, s_rd_cipher, s_wr_cipher) = s_res.unwrap();
+        assert_eq!(peer_b_id, auth_b.peer_id());
+
+        let mut events_rx = inner_b.events_tx.subscribe();
+        register_session(
+            Arc::clone(&inner_b),
+            peer_a_id,
+            s_rd,
+            s_wr,
+            s_rd_cipher,
+            s_wr_cipher,
+            Some(1),
+        )
+        .await
+        .unwrap();
+
+        // Exhaust all credits before sending a chat frame.
+        let held_gen = credits_b.acquire(MAX_FRAME_BYTES).await.unwrap();
+
+        let mut chat_plain = vec![TAG_CHAT_FRAME];
+        chat_plain.extend_from_slice(b"queued-chat");
+        let enc_chat = c_wr_cipher.seal(&chat_plain).unwrap();
+        let chat_len = u32::try_from(enc_chat.len()).unwrap();
+        c_wr.write_all(&chat_len.to_be_bytes()).await.unwrap();
+        c_wr.write_all(&enc_chat).await.unwrap();
+
+        // Now send a CommitFetchReq; it must be answered immediately without waiting
+        // for chat frame credits.
+        let mut rpc_plain = vec![TAG_COMMIT_FETCH_REQ];
+        rpc_plain.extend_from_slice(&42u64.to_be_bytes());
+        rpc_plain.extend_from_slice(
+            &encode_commit_fetch_req(&CommitFetchRequest {
+                group_id: [0xAB; 32].to_vec(),
+                from_epoch: 0,
+            })
+            .unwrap(),
+        );
+        let enc_rpc = c_wr_cipher.seal(&rpc_plain).unwrap();
+        let rpc_len = u32::try_from(enc_rpc.len()).unwrap();
+        c_wr.write_all(&rpc_len.to_be_bytes()).await.unwrap();
+        c_wr.write_all(&enc_rpc).await.unwrap();
+        c_wr.flush().await.unwrap();
+
+        // Skip PeerEvent::Connected first.
+        let first_evt = events_rx.recv().await.unwrap();
+        assert!(matches!(first_evt, PeerEvent::Connected { .. }));
+
+        let resp_wire = tokio::time::timeout(
+            Duration::from_secs(2),
+            read_encrypted_record(&mut c_rd, &mut c_rd_cipher),
+        )
+        .await
+        .expect("RPC response must not be head-of-line blocked")
+        .unwrap();
+        assert_eq!(resp_wire[0], TAG_COMMIT_FETCH_RESP);
+        assert_eq!(&resp_wire[1..9], &42u64.to_be_bytes());
+
+        // Grant credits and verify the queued chat frame arrives.
+        assert!(credits_b.grant_credits(held_gen, 1, MAX_FRAME_BYTES));
+        let chat_evt = tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match chat_evt {
+            PeerEvent::FrameReceived { frame, .. } => {
+                assert_eq!(frame.as_ref(), b"queued-chat");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_flood_beyond_queue_limit_triggers_backpressure_and_aborts_delivery() {
+        let auth_a = Arc::new(Ed25519Authenticator::from_seed([0x31; 32]));
+        let auth_b: Arc<dyn FrameAuthenticator> =
+            Arc::new(Ed25519Authenticator::from_seed([0x42; 32]));
+        let credits_b = SharedCreditGate::new(CreditGate::new(1, MAX_FRAME_BYTES));
+
+        let inner_b = Arc::new(TorInner {
+            config: TorConfig::new(PathBuf::from("/tmp/s2"), PathBuf::from("/tmp/c2")),
+            auth: Arc::clone(&auth_b),
+            credits: credits_b.clone(),
+            events_tx: broadcast::channel(16).0,
+            blob_responder: None,
+            commit_responder: None,
+            local_onion_addr: RwLock::new(None),
+            sessions: RwLock::new(HashMap::new()),
+            pending_rpcs: Arc::new(Mutex::new(HashMap::new())),
+            next_req_id: AtomicU64::new(1),
+            next_session_id: AtomicU64::new(1),
+            handshake_sem: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
+            lifecycle: Mutex::new(TorLifecycle {
+                state: LifecycleState::Running,
+                generation: 1,
+                ..Default::default()
+            }),
+            public_handles: AtomicUsize::new(1),
+        });
+
+        let (client_stream, server_stream) = tokio::io::duplex(256 * 1024);
+        let (mut c_rd, mut c_wr) = tokio::io::split(client_stream);
+        let (mut s_rd, mut s_wr) = tokio::io::split(server_stream);
+
+        let (c_res, s_res) = tokio::join!(
+            client_handshake(&*auth_a, &mut c_rd, &mut c_wr, None, None),
+            server_handshake(&*auth_b, &mut s_rd, &mut s_wr, None),
+        );
+        let (_, _, mut c_wr_cipher) = c_res.unwrap();
+        let (peer_a_id, s_rd_cipher, s_wr_cipher) = s_res.unwrap();
+
+        let mut events_rx = inner_b.events_tx.subscribe();
+        register_session(
+            Arc::clone(&inner_b),
+            peer_a_id,
+            s_rd,
+            s_wr,
+            s_rd_cipher,
+            s_wr_cipher,
+            Some(1),
+        )
+        .await
+        .unwrap();
+
+        let first_evt = events_rx.recv().await.unwrap();
+        assert!(matches!(first_evt, PeerEvent::Connected { .. }));
+
+        // Exhaust all credits so delivery_task stalls on the first frame.
+        let held_gen = credits_b.acquire(MAX_FRAME_BYTES).await.unwrap();
+
+        // Send enough frames to fill delivery_task's current acquire (1) + channel (64) + 1 overflow.
+        for i in 0..(MAX_QUEUED_CHAT_FRAMES_PER_PEER + 2) {
+            let mut chat_plain = vec![TAG_CHAT_FRAME];
+            chat_plain.extend_from_slice(format!("flood-{i}").as_bytes());
+            let enc_chat = c_wr_cipher.seal(&chat_plain).unwrap();
+            let chat_len = u32::try_from(enc_chat.len()).unwrap();
+            c_wr.write_all(&chat_len.to_be_bytes()).await.unwrap();
+            c_wr.write_all(&enc_chat).await.unwrap();
+        }
+        c_wr.flush().await.unwrap();
+
+        // Overflowing the bounded queue must close the session with Backpressure.
+        let disc_evt = tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+            .await
+            .expect("session must disconnect on queue overflow")
+            .unwrap();
+        match disc_evt {
+            PeerEvent::Disconnected { reason, .. } => {
+                assert!(
+                    reason.contains("backpressure"),
+                    "expected backpressure disconnect reason, got: {reason}"
+                );
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        // Granting credits after disconnect must not emit stale frames because delivery_task was aborted.
+        assert!(credits_b.grant_credits(held_gen, 1, MAX_FRAME_BYTES));
+        let post_disc = tokio::time::timeout(Duration::from_millis(100), events_rx.recv()).await;
+        assert!(
+            post_disc.is_err(),
+            "aborted delivery task must not emit frames after disconnect"
+        );
+    }
 }
