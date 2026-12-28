@@ -1,18 +1,18 @@
 #[cfg(feature = "iroh")]
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
-#[cfg(feature = "iroh")]
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
 #[cfg(feature = "iroh")]
-use mesh_chat_p2p::{BlobRangeRequest, BlobRangeResponder, PeerEvent, TransportKind};
+use mesh_chat_p2p::{BlobRangeRequest, BlobRangeResponder, TransportKind};
 use mesh_chat_p2p::{
     CarrierCache, CarrierConfig, CommitEntry, CommitFetchRequest, CommitFetchResponder,
     CommitFetchResponse, CreditGate, Ed25519Authenticator, FrameAuthenticator, InMemoryHub,
-    LanTransport, MeshTransport, PeerEndpointInfo, PeerId, TransportError,
+    LanTransport, MeshTransport, PeerEndpointInfo, PeerEvent, PeerId, TransportError,
 };
 
 #[cfg(feature = "iroh")]
@@ -771,4 +771,306 @@ async fn iroh_session_replacement_and_config_debug_redaction() {
 
     iroh_b2.shutdown().await;
     iroh_a.shutdown().await;
+}
+
+struct AuthorizedCarrierCommitResponder {
+    cache: Arc<Mutex<CarrierCache>>,
+    authorized_peers: Arc<Mutex<HashSet<PeerId>>>,
+    now: Arc<Mutex<u64>>,
+}
+
+#[async_trait]
+impl CommitFetchResponder for AuthorizedCarrierCommitResponder {
+    async fn serve_commits(
+        &self,
+        from: PeerId,
+        req: CommitFetchRequest,
+    ) -> Result<CommitFetchResponse, TransportError> {
+        if !self
+            .authorized_peers
+            .lock()
+            .expect("auth mutex")
+            .contains(&from)
+        {
+            return Err(TransportError::AuthFailed(
+                "unauthorized peer for commit fetch".to_string(),
+            ));
+        }
+        let now = *self.now.lock().expect("now mutex");
+        let guard = self.cache.lock().expect("carrier mutex");
+        let commits = guard.commits_from_epoch(&req.group_id, req.from_epoch, now);
+        Ok(CommitFetchResponse { commits })
+    }
+}
+
+#[tokio::test]
+async fn phase0b_carrier_reconnect_sender_restart_and_auth_baseline() {
+    let gid = b"grp-phase0b-carrier".to_vec();
+    let auth_a = Arc::new(Ed25519Authenticator::from_seed([0xA1; 32]));
+    let auth_b = Arc::new(Ed25519Authenticator::from_seed([0xA2; 32]));
+    let auth_c = Arc::new(Ed25519Authenticator::from_seed([0xA3; 32]));
+    let peer_a = auth_a.peer_id();
+    let peer_b = auth_b.peer_id();
+
+    let carrier = Arc::new(Mutex::new(CarrierCache::new(CarrierConfig {
+        ttl_secs: 100,
+        ..CarrierConfig::default()
+    })));
+    let now = Arc::new(Mutex::new(1_000u64));
+    let authorized = Arc::new(Mutex::new(HashSet::from([peer_b])));
+
+    {
+        let mut guard = carrier.lock().unwrap();
+        guard
+            .cache_commit(gid.clone(), 1, Bytes::from_static(b"commit-epoch-1"), 1_000)
+            .unwrap();
+        guard
+            .cache_commit(gid.clone(), 2, Bytes::from_static(b"commit-epoch-2"), 1_001)
+            .unwrap();
+        assert!(
+            guard
+                .enqueue_for_peer(
+                    gid.clone(),
+                    peer_b,
+                    [0x11; 32],
+                    Bytes::from_static(b"carried-chat-frame"),
+                    1_002,
+                )
+                .unwrap()
+        );
+        // Idempotent duplicate suppression for the same (peer, delivery_id).
+        assert!(
+            !guard
+                .enqueue_for_peer(
+                    gid.clone(),
+                    peer_b,
+                    [0x11; 32],
+                    Bytes::from_static(b"carried-chat-frame"),
+                    1_002,
+                )
+                .unwrap()
+        );
+        assert!(
+            guard
+                .enqueue_for_peer(
+                    gid.clone(),
+                    peer_b,
+                    [0x22; 32],
+                    Bytes::from_static(b"carried-game-appstate"),
+                    1_003,
+                )
+                .unwrap()
+        );
+    }
+
+    let commit_resp = Arc::new(AuthorizedCarrierCommitResponder {
+        cache: Arc::clone(&carrier),
+        authorized_peers: Arc::clone(&authorized),
+        now: Arc::clone(&now),
+    });
+
+    let lan_a = LanTransport::new_with_responders(
+        auth_a.clone(),
+        Arc::new(CreditGate::new(64, 1024 * 1024)),
+        None,
+        Some(commit_resp),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+    );
+    let lan_b = LanTransport::new(
+        auth_b.clone(),
+        Arc::new(CreditGate::new(64, 1024 * 1024)),
+        None,
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+    );
+    let lan_c = LanTransport::new(
+        auth_c.clone(),
+        Arc::new(CreditGate::new(64, 1024 * 1024)),
+        None,
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+    );
+
+    lan_a
+        .start(PeerEndpointInfo {
+            peer_id: peer_a,
+            display_name: None,
+            lan_addrs: vec![],
+        })
+        .await
+        .unwrap();
+    lan_b
+        .start(PeerEndpointInfo {
+            peer_id: peer_b,
+            display_name: None,
+            lan_addrs: vec![],
+        })
+        .await
+        .unwrap();
+    lan_c
+        .start(PeerEndpointInfo {
+            peer_id: auth_c.peer_id(),
+            display_name: None,
+            lan_addrs: vec![],
+        })
+        .await
+        .unwrap();
+
+    let addr_a = lan_a.local_addr().await.unwrap();
+    lan_b.connect(addr_a, Some(peer_a)).await.unwrap();
+    lan_c.connect(addr_a, Some(peer_a)).await.unwrap();
+
+    // 1. Unauthorized peer C is rejected on fetch_commits.
+    let unauth = lan_c
+        .fetch_commits(
+            &peer_a,
+            CommitFetchRequest {
+                group_id: gid.clone(),
+                from_epoch: 1,
+            },
+        )
+        .await;
+    assert!(unauth.is_err());
+
+    // 2. Authorized peer B fetches missed commits (1, 2) and receives carried frames.
+    let resp = lan_b
+        .fetch_commits(
+            &peer_a,
+            CommitFetchRequest {
+                group_id: gid.clone(),
+                from_epoch: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.commits,
+        vec![
+            CommitEntry {
+                epoch: 1,
+                commit_bytes: Bytes::from_static(b"commit-epoch-1"),
+            },
+            CommitEntry {
+                epoch: 2,
+                commit_bytes: Bytes::from_static(b"commit-epoch-2"),
+            },
+        ]
+    );
+
+    let mut events_b = lan_b.peer_events();
+    let pending = carrier.lock().unwrap().peek_for_peer(&peer_b, 1_010);
+    assert_eq!(pending.len(), 2);
+    for entry in &pending {
+        lan_a
+            .send_frame(&peer_b, entry.frame.clone())
+            .await
+            .unwrap();
+    }
+    let mut received = Vec::new();
+    for _ in 0..2 {
+        let frame = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let PeerEvent::FrameReceived { frame, .. } = events_b.recv().await.unwrap() {
+                    break frame;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        received.push(frame);
+    }
+    assert_eq!(
+        received,
+        vec![
+            Bytes::from_static(b"carried-chat-frame"),
+            Bytes::from_static(b"carried-game-appstate"),
+        ]
+    );
+    {
+        let mut guard = carrier.lock().unwrap();
+        for entry in &pending {
+            assert!(guard.confirm_delivered(&peer_b, &entry.delivery_id));
+        }
+        assert_eq!(guard.pending_frame_count(), 0);
+    }
+
+    // 3. TTL expiry prunes old commits so expired history is no longer returned.
+    *now.lock().unwrap() = 1_200;
+    assert_eq!(carrier.lock().unwrap().prune_expired(1_200), 2);
+    let expired_resp = lan_b
+        .fetch_commits(
+            &peer_a,
+            CommitFetchRequest {
+                group_id: gid.clone(),
+                from_epoch: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(expired_resp.commits.is_empty());
+
+    // 4. Cache a fresh unexpired epoch-3 commit, verify B can fetch it, then restart A
+    // with a fresh empty CarrierCache and verify the same fetch_commits(from_epoch: 3)
+    // now returns empty (proving volatile cache loss and empty-fetch ambiguity).
+    carrier
+        .lock()
+        .unwrap()
+        .cache_commit(gid.clone(), 3, Bytes::from_static(b"commit-epoch-3"), 1_200)
+        .unwrap();
+    let before_restart = lan_b
+        .fetch_commits(
+            &peer_a,
+            CommitFetchRequest {
+                group_id: gid.clone(),
+                from_epoch: 3,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        before_restart.commits,
+        vec![CommitEntry {
+            epoch: 3,
+            commit_bytes: Bytes::from_static(b"commit-epoch-3"),
+        }]
+    );
+
+    lan_a.shutdown().await;
+    let restarted_cache = Arc::new(Mutex::new(CarrierCache::default()));
+    let restarted_resp = Arc::new(AuthorizedCarrierCommitResponder {
+        cache: Arc::clone(&restarted_cache),
+        authorized_peers: Arc::clone(&authorized),
+        now: Arc::new(Mutex::new(1_205)),
+    });
+    let lan_a_restarted = LanTransport::new_with_responders(
+        auth_a,
+        Arc::new(CreditGate::new(64, 1024 * 1024)),
+        None,
+        Some(restarted_resp),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+    );
+    lan_a_restarted
+        .start(PeerEndpointInfo {
+            peer_id: peer_a,
+            display_name: None,
+            lan_addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let addr_a2 = lan_a_restarted.local_addr().await.unwrap();
+    lan_b.connect(addr_a2, Some(peer_a)).await.unwrap();
+
+    let after_restart = lan_b
+        .fetch_commits(
+            &peer_a,
+            CommitFetchRequest {
+                group_id: gid,
+                from_epoch: 3,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(after_restart.commits.is_empty());
+
+    lan_c.shutdown().await;
+    lan_b.shutdown().await;
+    lan_a_restarted.shutdown().await;
 }

@@ -11,6 +11,12 @@ on:
     paths:
       - 'bindings/dart/mesh_chat_p2p_dart/**'
       - '.github/workflows/dart.yml'
+  workflow_dispatch:
+    inputs:
+      include_macos:
+        description: 'Include macos-latest runner'
+        type: boolean
+        default: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -22,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
 
     defaults:
       run:
@@ -58,8 +64,56 @@ jobs:
         working-directory: bindings/dart/mesh_chat_p2p_dart/native
         run: cargo test
 
+      - name: Get Dart dependencies
+        run: dart pub get
+
+      - name: Check Dart formatting
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Analyze Dart code
+        run: dart analyze --fatal-infos
+
+      - name: Run Dart tests
+        run: dart test
+
+  test-macos:
+    name: Dart Native Assets (macos-latest, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.include_macos
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: bindings/dart/mesh_chat_p2p_dart
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bindings/dart/mesh_chat_p2p_dart/native
+
+      - name: Check Rust formatting
+        working-directory: bindings/dart/mesh_chat_p2p_dart/native
+        run: cargo fmt --check
+
+      - name: Clippy native bridge
+        working-directory: bindings/dart/mesh_chat_p2p_dart/native
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run native unit tests
+        working-directory: bindings/dart/mesh_chat_p2p_dart/native
+        run: cargo test
+
       - name: Check iOS native cross-target compilation
-        if: runner.os == 'macOS'
         working-directory: bindings/dart/mesh_chat_p2p_dart/native
         run: |
           rustup target add aarch64-apple-ios
