@@ -58,6 +58,14 @@ jobs:
         working-directory: bindings/dart/mesh_chat_p2p_dart/native
         run: cargo test
 
+      - name: Check iOS native cross-target compilation
+        if: runner.os == 'macOS'
+        working-directory: bindings/dart/mesh_chat_p2p_dart/native
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo check --target aarch64-apple-ios
+          cargo clippy --target aarch64-apple-ios -- -D warnings
+
       - name: Get Dart dependencies
         run: dart pub get
 
