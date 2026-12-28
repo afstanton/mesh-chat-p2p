@@ -1,3 +1,8 @@
+## 0.3.3
+
+- Unblocked `aarch64-apple-ios` builds by enabling `mesh-chat-p2p`'s `tor` feature only on non-iOS targets (`arti-client 0.49` / `tor-memquota 0.49` -> `sysinfo 0.38.4` does not compile on iOS).
+- Added iOS C ABI stubs in `tor_ffi.rs` returning `MESH_P2P_ERR_PROTOCOL` with a descriptive error while keeping `TorP2pTransport.deriveTorSeed` (pure BLAKE3) available on all targets including iOS.
+
 ## 0.3.2
 
 - Upgraded native dependency to `mesh-chat-p2p 0.3.2` (0700 Tor state/cache directory creation with symlink rejection, byte-bounded per-session chat queue, and `derive_tor_seed`).
