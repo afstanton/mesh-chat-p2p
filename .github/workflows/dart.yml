@@ -73,8 +73,24 @@ jobs:
       - name: Analyze Dart code
         run: dart analyze --fatal-infos
 
-      - name: Run Dart tests
+      - name: Run Dart tests (Unix)
+        if: runner.os != 'Windows'
         run: dart test
+
+      - name: Run Dart tests (Windows short path)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pkgDir = (Get-Location).Path
+          subst M: $pkgDir
+          try {
+            Push-Location M:\
+            dart test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+            subst M: /D
+          }
 
   test-macos:
     name: Dart Native Assets (macos-latest, manual)
