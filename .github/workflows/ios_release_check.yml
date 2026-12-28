@@ -1,0 +1,47 @@
+name: iOS Release Compile Check
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'dart-v*'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ios-check:
+    name: iOS Native Bridge Check (macos-latest)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: bindings/dart/mesh_chat_p2p_dart/native
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: clippy, rustfmt
+          targets: aarch64-apple-ios
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bindings/dart/mesh_chat_p2p_dart/native
+
+      - name: Check Rust formatting
+        run: cargo fmt --check
+
+      - name: Clippy native bridge
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run native unit tests
+        run: cargo test
+
+      - name: Check iOS native cross-target compilation
+        run: cargo check --target aarch64-apple-ios
+
+      - name: Clippy iOS native cross-target
+        run: cargo clippy --target aarch64-apple-ios -- -D warnings
